@@ -27,7 +27,14 @@ import {
   Sprout,
   Mountain,
   Waves,
-  Sun
+  Sun,
+  Users,
+  MessageSquare,
+  Download,
+  Share2,
+  Volume2,
+  UserPlus,
+  FileText
 } from 'lucide-react';
 import { FormattedMessage } from './FormattedMessage';
 import { ISession } from '../types';
@@ -48,6 +55,89 @@ export interface SpatialEntity {
 }
 
 export type EvolutionEpoch = 'PROTO_ORGANISM' | 'FORAGER' | 'CARTOGRAPHER' | 'TRANSCENDENT';
+
+export interface SpatialOrganism {
+  id: string;
+  name: string;
+  species: string;
+  colorTheme: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  heading: number; // radians
+  targetHeading: number;
+  maxSpeed: number;
+  currentSpeed: number;
+  targetSpeed: number;
+  bodySegments: Array<{ x: number; y: number }>;
+  fovRadius: number;
+  fovAngle: number;
+  sonarRadius: number;
+  isPinging: boolean;
+  curiosity: number;
+  fear: number;
+  stability: number;
+  epistemicHunger: number;
+  health: number;
+  energy: number;
+  sapience: number;
+  epoch: EvolutionEpoch;
+  foodsEatenCount: number;
+  knownFoodSites: Array<{ x: number; y: number; time: number }>;
+  pheromones: Array<{ x: number; y: number; opacity: number }>;
+  motorIntent:
+    | 'STATIONARY'
+    | 'AWAKENING'
+    | 'WANDERING'
+    | 'APPROACHING'
+    | 'ORBITING'
+    | 'RETREATING'
+    | 'INSPECTING'
+    | 'FORAGING'
+    | 'FEEDING'
+    | 'SEEKING_SANCTUARY'
+    | 'COMMUNING';
+  targetCoords: { x: number; y: number } | null;
+  targetEntityId: string | null;
+  distanceTraveled: number;
+  lastAxiomDistance: number;
+  starvationWarningFired: boolean;
+  knownAxioms: string[];
+  discoveredEntityIds: Set<string>;
+  commCooldown: number;
+  speechBubble?: {
+    text: string;
+    recipientName: string;
+    timer: number;
+  };
+  lastInteractionTime?: number;
+}
+
+export interface InterOrganismDialogue {
+  id: string;
+  turn: number;
+  timestamp: string;
+  speaker: {
+    id: string;
+    name: string;
+    species: string;
+    colorTheme: string;
+  };
+  listener: {
+    id: string;
+    name: string;
+    species: string;
+    colorTheme: string;
+  };
+  speakerMessage: string;
+  listenerResponse: string;
+  transferredAxioms: string[];
+  sharedInsight: string;
+  synergyScore: number;
+  coordinates: { x: number; y: number };
+  recordedToDb: boolean;
+}
 
 interface SpatialAxiom {
   id: string;
@@ -75,6 +165,56 @@ interface SpatialArenaViewProps {
 
 export type AwakeningPhase = 'DORMANT' | 'CALIBRATING' | 'THE_URGE' | 'ACTIVE';
 
+const createOrganismInstance = (
+  id: string,
+  name: string,
+  species: string,
+  colorTheme: string,
+  x: number,
+  y: number,
+  heading: number = 0,
+  initialAxiom: string = ''
+): SpatialOrganism => ({
+  id,
+  name,
+  species,
+  colorTheme,
+  x,
+  y,
+  vx: 0,
+  vy: 0,
+  heading,
+  targetHeading: heading,
+  maxSpeed: 0.72,
+  currentSpeed: 0,
+  targetSpeed: 0,
+  bodySegments: Array.from({ length: 6 }, () => ({ x, y })),
+  fovRadius: 230,
+  fovAngle: (100 * Math.PI) / 180,
+  sonarRadius: 0,
+  isPinging: false,
+  curiosity: 0.35,
+  fear: 0.0,
+  stability: 0.95,
+  epistemicHunger: 0.2,
+  health: 100,
+  energy: 85,
+  sapience: 10,
+  epoch: 'PROTO_ORGANISM',
+  foodsEatenCount: 0,
+  knownFoodSites: [],
+  pheromones: [],
+  motorIntent: 'STATIONARY',
+  targetCoords: null,
+  targetEntityId: null,
+  distanceTraveled: 0,
+  lastAxiomDistance: 0,
+  starvationWarningFired: false,
+  knownAxioms: initialAxiom ? [initialAxiom] : [],
+  discoveredEntityIds: new Set<string>(),
+  commCooldown: 0,
+});
+
 export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -84,6 +224,51 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
   const [controlMode, setControlMode] = useState<'auto' | 'manual'>('auto');
   const [selectedTool, setSelectedTool] = useState<'inspect' | 'monolith' | 'glyph' | 'anomaly' | 'beacon' | 'barrier' | 'nutrient'>('inspect');
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
+
+  // Multi-Organism Living Agents State
+  const initialAlphaName = session?.agentConfig?.agentA?.name || 'Observer-Alpha';
+  const initialAlphaColor = session?.agentConfig?.agentA?.colorTheme || '#10b981';
+  const initialBetaName = session?.agentConfig?.agentB?.name || 'Observer-Beta';
+  const initialBetaColor = session?.agentConfig?.agentB?.colorTheme || '#f59e0b';
+
+  const agentsRef = useRef<SpatialOrganism[]>([
+    createOrganismInstance(
+      'organism-alpha',
+      initialAlphaName,
+      'Foundational Inquirer',
+      initialAlphaColor,
+      340,
+      320,
+      0,
+      'Euclidean Metric: Distance $d = \\sqrt{\\Delta x^2 + \\Delta y^2}$ defines separation.'
+    ),
+    createOrganismInstance(
+      'organism-beta',
+      initialBetaName,
+      'Ontological Cartographer',
+      initialBetaColor,
+      580,
+      320,
+      Math.PI,
+      'Substrate Invariance: Physical laws persist under coordinate translation $\\vec{r} \\to \\vec{r} + \\Delta \\vec{r}$.'
+    ),
+  ]);
+
+  const [selectedAgentId, setSelectedAgentId] = useState<string>('organism-alpha');
+  const [activeOrganismsCount, setActiveOrganismsCount] = useState<number>(2);
+  const [dialogueLog, setDialogueLog] = useState<InterOrganismDialogue[]>([]);
+  const [activeTabRight, setActiveTabRight] = useState<'telemetry' | 'transmissions' | 'axioms'>('telemetry');
+  const [isSpawnMenuOpen, setIsSpawnMenuOpen] = useState<boolean>(false);
+  const [customSpawnName, setCustomSpawnName] = useState<string>('');
+  const [customSpawnColor, setCustomSpawnColor] = useState<string>('#38bdf8');
+  const [customSpawnSpecies, setCustomSpawnSpecies] = useState<string>('Nomadic Forager');
+
+  // Proxy for active selected agent
+  const agentRef = {
+    get current() {
+      return agentsRef.current.find((a) => a.id === selectedAgentId) || agentsRef.current[0];
+    },
+  };
 
   // Awakening State Machine (Refs for 60fps loop, state for UI)
   const [awakeningPhase, setAwakeningPhase] = useState<AwakeningPhase>('DORMANT');
@@ -112,53 +297,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     }))
   );
 
-  // Agent A Kinematics & Living Vitality State (Earthly Organism Kinematics)
-  const agentRef = useRef({
-    x: 400,
-    y: 320,
-    vx: 0,
-    vy: 0,
-    heading: 0, // radians
-    targetHeading: 0,
-    maxSpeed: 0.72, // Reduced for natural, measured, realistic earthly locomotion
-    currentSpeed: 0, // Starts at zero!
-    targetSpeed: 0,
-    bodySegments: [] as Array<{ x: number; y: number }>, // Articulated swimming/crawling segments
-    fovRadius: 230,
-    fovAngle: (100 * Math.PI) / 180, // 100 degrees
-    sonarRadius: 0,
-    isPinging: false,
-    curiosity: 0.2,
-    fear: 0.0,
-    stability: 0.95,
-    epistemicHunger: 0.1,
-    // Cyber-Biological Vitality Meters
-    health: 100, // 0 to 100
-    energy: 82, // 0 to 100 (Metabolic Hunger reserve)
-    sapience: 10, // 0 to 100 (Intelligence score)
-    epoch: 'PROTO_ORGANISM' as EvolutionEpoch,
-    foodsEatenCount: 0,
-    knownFoodSites: [] as Array<{ x: number; y: number; time: number }>,
-    pheromones: [] as Array<{ x: number; y: number; opacity: number }>,
-    motorIntent: 'STATIONARY' as
-      | 'STATIONARY'
-      | 'AWAKENING'
-      | 'WANDERING'
-      | 'APPROACHING'
-      | 'ORBITING'
-      | 'RETREATING'
-      | 'INSPECTING'
-      | 'FORAGING'
-      | 'FEEDING'
-      | 'SEEKING_SANCTUARY',
-    targetCoords: null as { x: number; y: number } | null,
-    targetEntityId: null as string | null,
-    distanceTraveled: 0,
-    lastAxiomDistance: 0,
-    starvationWarningFired: false,
-  });
-
-  // UI state for reactive HUD
+  // UI state for reactive HUD (synced to currently selected organism)
   const [agentTelemetry, setAgentTelemetry] = useState({
     x: 400,
     y: 320,
@@ -174,6 +313,8 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     foodsEaten: 0,
     intent: 'STATIONARY',
     speed: 0,
+    name: 'Observer-Alpha',
+    colorTheme: '#10b981',
   });
 
   // Entities in the 2D world (Includes organic food clusters)
@@ -340,20 +481,22 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     agentRef.current.isPinging = true;
   };
 
-  // Ignite Awakening Urge immediately (break stillness)
+  // Ignite Awakening Urge immediately across all organisms (break stillness)
   const igniteAwakeningUrge = useCallback(() => {
     awakeningPhaseRef.current = 'ACTIVE';
     setAwakeningPhase('ACTIVE');
     setAwakeningProgress(100);
-    const agent = agentRef.current;
-    agent.targetSpeed = agent.maxSpeed;
-    agent.currentSpeed = 0.25; // Gentle organic start
-    agent.curiosity = 0.9;
-    agent.epistemicHunger = 0.95;
-    agent.motorIntent = 'WANDERING';
-    agent.vx = Math.cos(agent.heading) * agent.currentSpeed;
-    agent.vy = Math.sin(agent.heading) * agent.currentSpeed;
-    agent.bodySegments = Array.from({ length: 6 }, () => ({ x: agent.x, y: agent.y }));
+
+    agentsRef.current.forEach((agent) => {
+      agent.targetSpeed = agent.maxSpeed;
+      agent.currentSpeed = 0.25; // Gentle organic start
+      agent.curiosity = 0.9;
+      agent.epistemicHunger = 0.95;
+      agent.motorIntent = 'WANDERING';
+      agent.vx = Math.cos(agent.heading) * agent.currentSpeed;
+      agent.vy = Math.sin(agent.heading) * agent.currentSpeed;
+      agent.bodySegments = Array.from({ length: 6 }, () => ({ x: agent.x, y: agent.y }));
+    });
 
     const newAxiomText = 'Inertia broken by epistemic hunger: exploration requires breaking symmetry via momentum vector $\\vec{p} = m \\vec{v}$.';
     setAxioms((prev) => [
@@ -367,40 +510,305 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       ...prev,
     ]);
 
-    setInnerMonologue('Epistemic hunger breached critical threshold! Symmetrical rest abandoned. Applying physical thrust forward to map the boundary.');
+    setInnerMonologue('Epistemic hunger breached critical threshold across the biosphere! Symmetrical rest abandoned. Organisms apply physical thrust to explore reality.');
   }, []);
 
-  // Reset to Complete Stillness (Dormant State)
+  // Reset all organisms to complete stillness (Dormant State)
   const resetToStillness = useCallback(() => {
     awakeningTimerRef.current = 0;
     awakeningPhaseRef.current = 'DORMANT';
     setAwakeningPhase('DORMANT');
     setAwakeningProgress(0);
-    const agent = agentRef.current;
-    agent.x = 400;
-    agent.y = 320;
-    agent.vx = 0;
-    agent.vy = 0;
-    agent.currentSpeed = 0;
-    agent.targetSpeed = 0;
-    agent.bodySegments = [];
-    agent.curiosity = 0.2;
-    agent.fear = 0.0;
-    agent.stability = 0.95;
-    agent.epistemicHunger = 0.1;
-    agent.health = 100;
-    agent.energy = 85;
-    agent.sapience = 10;
-    agent.epoch = 'PROTO_ORGANISM';
-    agent.motorIntent = 'STATIONARY';
-    agent.distanceTraveled = 0;
-    agent.lastAxiomDistance = 0;
-    agent.pheromones = [];
+
+    agentsRef.current.forEach((agent, i) => {
+      agent.x = 340 + i * 220;
+      agent.y = 320;
+      agent.vx = 0;
+      agent.vy = 0;
+      agent.currentSpeed = 0;
+      agent.targetSpeed = 0;
+      agent.bodySegments = [];
+      agent.curiosity = 0.2;
+      agent.fear = 0.0;
+      agent.stability = 0.95;
+      agent.epistemicHunger = 0.1;
+      agent.health = 100;
+      agent.energy = 85;
+      agent.sapience = 10;
+      agent.epoch = 'PROTO_ORGANISM';
+      agent.motorIntent = 'STATIONARY';
+      agent.distanceTraveled = 0;
+      agent.lastAxiomDistance = 0;
+      agent.pheromones = [];
+      agent.discoveredEntityIds.clear();
+      agent.speechBubble = undefined;
+    });
+
     discoveredEntityIdsRef.current.clear();
     setDiscoveredEntityIds([]);
-
-    setInnerMonologue('Motor thrust cancelled. Entity brought to zero momentum. Symmetrical stillness restored.');
+    setInnerMonologue('Motor thrust cancelled across all organisms. Symmetrical stillness restored to the terrarium.');
   }, []);
+
+  // Introduce / Hatch a New Organism into the Terrarium
+  const introduceOrganism = (
+    name: string,
+    species: string,
+    colorTheme: string,
+    spawnCoords?: { x: number; y: number }
+  ) => {
+    const x = spawnCoords?.x ?? Math.max(80, Math.min(880, 200 + Math.random() * 560));
+    const y = spawnCoords?.y ?? Math.max(80, Math.min(560, 150 + Math.random() * 340));
+    const newOrg = createOrganismInstance(
+      `organism-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      name,
+      species,
+      colorTheme,
+      x,
+      y,
+      Math.random() * Math.PI * 2,
+      `Spore Emergence: Life bootstraps from damp terrarium humus at (${Math.round(x)}, ${Math.round(y)}).`
+    );
+
+    // If terrarium is active, start newborn immediately in active mode
+    if (awakeningPhaseRef.current === 'ACTIVE') {
+      newOrg.currentSpeed = 0.3;
+      newOrg.targetSpeed = newOrg.maxSpeed;
+      newOrg.motorIntent = 'WANDERING';
+    }
+
+    agentsRef.current.push(newOrg);
+    setActiveOrganismsCount(agentsRef.current.length);
+    setSelectedAgentId(newOrg.id);
+    spawnParticles(x, y, 22, colorTheme, `NEW LIFE: ${name}`);
+    setInnerMonologue(
+      `NEW CONSCIOUSNESS INTRODUCED: ${name} (${species}) has hatched into the terrarium at (${Math.round(x)}, ${Math.round(y)}).`
+    );
+    setIsSpawnMenuOpen(false);
+  };
+
+  // Inter-Organism Communication & Context-Aware Knowledge Transfer
+  const triggerInterOrganismCommunion = async (
+    speaker: SpatialOrganism,
+    listener: SpatialOrganism,
+    distance: number
+  ) => {
+    const now = Date.now();
+    speaker.lastInteractionTime = now;
+    listener.lastInteractionTime = now;
+    speaker.motorIntent = 'COMMUNING';
+    listener.motorIntent = 'COMMUNING';
+
+    // Particle communion burst
+    spawnParticles(
+      (speaker.x + listener.x) / 2,
+      (speaker.y + listener.y) / 2,
+      16,
+      '#38bdf8',
+      'COMMUNION ESTABLISHED'
+    );
+
+    try {
+      const res = await fetch('/api/spatial/interact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: session?._id,
+          speaker: {
+            id: speaker.id,
+            name: speaker.name,
+            species: speaker.species,
+            color_theme: speaker.colorTheme,
+            position: { x: Math.round(speaker.x), y: Math.round(speaker.y) },
+            health: Math.round(speaker.health),
+            energy: Math.round(speaker.energy),
+            sapience: Math.round(speaker.sapience),
+            curiosity: speaker.curiosity,
+            fear: speaker.fear,
+            stability: speaker.stability,
+            known_axioms: speaker.knownAxioms,
+            discovered_entities: Array.from(speaker.discoveredEntityIds),
+            intent: speaker.motorIntent,
+          },
+          listener: {
+            id: listener.id,
+            name: listener.name,
+            species: listener.species,
+            color_theme: listener.colorTheme,
+            position: { x: Math.round(listener.x), y: Math.round(listener.y) },
+            health: Math.round(listener.health),
+            energy: Math.round(listener.energy),
+            sapience: Math.round(listener.sapience),
+            curiosity: listener.curiosity,
+            fear: listener.fear,
+            stability: listener.stability,
+            known_axioms: listener.knownAxioms,
+            discovered_entities: Array.from(listener.discoveredEntityIds),
+            intent: listener.motorIntent,
+          },
+          distance: Math.round(distance),
+          shared_entities: Array.from(
+            new Set([...speaker.discoveredEntityIds, ...listener.discoveredEntityIds])
+          ),
+        }),
+      });
+
+      const data = await res.json();
+      if (data.success && data.data) {
+        const {
+          speaker_message,
+          listener_response,
+          transferred_axioms,
+          shared_insight,
+          synergy_score,
+          recordedTurns,
+        } = data.data;
+
+        // 1. Show Speech Bubbles over both organisms in the 2D arena
+        speaker.speechBubble = {
+          text: speaker_message,
+          recipientName: listener.name,
+          timer: 8.0,
+        };
+        listener.speechBubble = {
+          text: listener_response,
+          recipientName: speaker.name,
+          timer: 8.0,
+        };
+
+        // 2. Transfer & Co-Sign Axioms (Mutual Learning)
+        if (transferred_axioms && transferred_axioms.length > 0) {
+          speaker.knownAxioms = Array.from(new Set([...speaker.knownAxioms, ...transferred_axioms]));
+          listener.knownAxioms = Array.from(new Set([...listener.knownAxioms, ...transferred_axioms]));
+
+          transferred_axioms.forEach((ax: string) => {
+            setAxioms((prev) => [
+              {
+                id: `ax-comm-${Date.now()}-${Math.random()}`,
+                turn: prev.length,
+                category: 'inference',
+                text: ax,
+                timestamp: new Date().toLocaleTimeString(),
+              },
+              ...prev,
+            ]);
+          });
+        }
+
+        // 3. Share Discovered Entities (Clear Fog of Ignorance)
+        listener.discoveredEntityIds.forEach((id) => speaker.discoveredEntityIds.add(id));
+        speaker.discoveredEntityIds.forEach((id) => listener.discoveredEntityIds.add(id));
+
+        // 4. Boost Sapience & Coherence from Social Communion
+        speaker.sapience = Math.min(100, speaker.sapience + 4.5);
+        listener.sapience = Math.min(100, listener.sapience + 4.5);
+        speaker.stability = Math.min(1.0, speaker.stability + 0.1);
+        listener.stability = Math.min(1.0, listener.stability + 0.1);
+
+        // 5. Append to Recorded Inter-Organism Dialogue History
+        const newDialogueEntry: InterOrganismDialogue = {
+          id: `dialogue-${Date.now()}`,
+          turn: dialogueLog.length + 1,
+          timestamp: new Date().toLocaleTimeString(),
+          speaker: {
+            id: speaker.id,
+            name: speaker.name,
+            species: speaker.species,
+            colorTheme: speaker.colorTheme,
+          },
+          listener: {
+            id: listener.id,
+            name: listener.name,
+            species: listener.species,
+            colorTheme: listener.colorTheme,
+          },
+          speakerMessage: speaker_message,
+          listenerResponse: listener_response,
+          transferredAxioms: transferred_axioms || [],
+          sharedInsight: shared_insight,
+          synergyScore: synergy_score || 0.85,
+          coordinates: { x: Math.round(speaker.x), y: Math.round(speaker.y) },
+          recordedToDb: !!(recordedTurns && recordedTurns.length > 0),
+        };
+
+        setDialogueLog((prev) => [newDialogueEntry, ...prev]);
+
+        setInnerMonologue(
+          `COMMUNION: ${speaker.name} exchanged context with ${listener.name}. Insight: "${shared_insight}". Whole conversation permanently recorded.`
+        );
+      }
+    } catch (commErr) {
+      console.error('Inter-organism communion error:', commErr);
+    }
+  };
+
+  // Force Communion between the two closest organisms
+  const forceCommunionBetweenClosest = () => {
+    if (agentsRef.current.length < 2) return;
+    let closestPair: [SpatialOrganism, SpatialOrganism] | null = null;
+    let minD = Infinity;
+
+    for (let i = 0; i < agentsRef.current.length; i++) {
+      for (let j = i + 1; j < agentsRef.current.length; j++) {
+        const d = Math.hypot(
+          agentsRef.current[i].x - agentsRef.current[j].x,
+          agentsRef.current[i].y - agentsRef.current[j].y
+        );
+        if (d < minD) {
+          minD = d;
+          closestPair = [agentsRef.current[i], agentsRef.current[j]];
+        }
+      }
+    }
+
+    if (closestPair) {
+      triggerInterOrganismCommunion(closestPair[0], closestPair[1], minD);
+    }
+  };
+
+  // Export Full Recorded Dialogue Transcript as Markdown
+  const exportDialogueTranscript = () => {
+    if (dialogueLog.length === 0) return;
+    const lines: string[] = [
+      `# Synthetica: Recorded Inter-Organism Biosphere Transcripts`,
+      `Generated on: ${new Date().toLocaleString()}`,
+      `Session Context: ${session?.topic || 'Autonomous Multi-Organism Terrarium Dialogue'}`,
+      `Active Organisms Count: ${agentsRef.current.length}`,
+      `Total Recorded Exchanges: ${dialogueLog.length}`,
+      `\n---\n`,
+    ];
+
+    dialogueLog
+      .slice()
+      .reverse()
+      .forEach((d, idx) => {
+        lines.push(`### Exchange #${idx + 1} · ${d.timestamp} @ Coordinates (${d.coordinates.x}, ${d.coordinates.y})`);
+        lines.push(`**${d.speaker.name}** [${d.speaker.species}]:`);
+        lines.push(`> "${d.speakerMessage}"`);
+        lines.push(``);
+        lines.push(`**${d.listener.name}** [${d.listener.species}]:`);
+        lines.push(`> "${d.listenerResponse}"`);
+        lines.push(``);
+        if (d.transferredAxioms.length > 0) {
+          lines.push(`**Transferred Axioms:**`);
+          d.transferredAxioms.forEach((ax) => lines.push(`- ${ax}`));
+          lines.push(``);
+        }
+        lines.push(`**Shared Communion Insight:** ${d.sharedInsight}`);
+        lines.push(`**Synergy Coherence:** ${Math.round(d.synergyScore * 100)}% | **Recorded to DB:** ${d.recordedToDb ? 'Yes' : 'Local Workspace'}`);
+        lines.push(`\n---\n`);
+      });
+
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `synthetica_organism_dialogues_${Date.now()}.md`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
 
   // Deep Reflection Call to Gemini / AI Worker
   const triggerReflection = useCallback(async () => {
@@ -709,7 +1117,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
       const width = canvas.width;
       const height = canvas.height;
-      const agent = agentRef.current;
+      const primaryAgent = agentsRef.current.find((a) => a.id === selectedAgentId) || agentsRef.current[0] || agentRef.current;
       const currentEntities = entitiesRef.current;
 
       // 1. UPDATE AWAKENING URGE (If Dormant or Pre-Active)
@@ -724,47 +1132,50 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             awakeningPhaseRef.current = 'DORMANT';
             setAwakeningPhase('DORMANT');
           }
-          agent.curiosity = 0.2 + (timer / 2.5) * 0.15;
-          agent.epistemicHunger = 0.15;
-          agent.currentSpeed = 0;
-          agent.vx = 0;
-          agent.vy = 0;
+          agentsRef.current.forEach((a) => {
+            a.curiosity = 0.2 + (timer / 2.5) * 0.15;
+            a.epistemicHunger = 0.15;
+            a.currentSpeed = 0;
+            a.vx = 0;
+            a.vy = 0;
+          });
         } else if (timer < 5.0) {
           if (awakeningPhaseRef.current !== 'CALIBRATING') {
             awakeningPhaseRef.current = 'CALIBRATING';
             setAwakeningPhase('CALIBRATING');
-            setInnerMonologue('Sensory cone online. Line of sight sweeps unconfigured space. Stillness holds, but sensory hunger rises.');
+            setInnerMonologue('Sensory cones online. Multi-agent terrarium sweeps unconfigured space. Epistemic hunger mounts.');
           }
-          agent.curiosity = 0.4 + ((timer - 2.5) / 2.5) * 0.25;
-          agent.epistemicHunger = 0.45;
-          // Radar head slowly glances around
-          agent.heading += 0.015;
-          agent.targetHeading = agent.heading;
-          agent.currentSpeed = 0;
-          agent.vx = 0;
-          agent.vy = 0;
+          agentsRef.current.forEach((a) => {
+            a.curiosity = 0.4 + ((timer - 2.5) / 2.5) * 0.25;
+            a.epistemicHunger = 0.45;
+            a.heading += 0.015;
+            a.targetHeading = a.heading;
+            a.currentSpeed = 0;
+            a.vx = 0;
+            a.vy = 0;
+          });
         } else if (timer < 8.0) {
           if (awakeningPhaseRef.current !== 'THE_URGE') {
             awakeningPhaseRef.current = 'THE_URGE';
             setAwakeningPhase('THE_URGE');
             setInnerMonologue('Epistemic hunger reaching threshold: Why remain stationary? Rest reveals nothing of the void. An instinct compels motion.');
           }
-          agent.curiosity = 0.7 + ((timer - 5.0) / 3.0) * 0.25;
-          agent.epistemicHunger = 0.85;
-          agent.currentSpeed = 0;
-          agent.vx = 0;
-          agent.vy = 0;
+          agentsRef.current.forEach((a) => {
+            a.curiosity = 0.7 + ((timer - 5.0) / 3.0) * 0.25;
+            a.epistemicHunger = 0.85;
+            a.currentSpeed = 0;
+            a.vx = 0;
+            a.vy = 0;
+          });
         } else {
           // Ignition! Break Stillness automatically!
           igniteAwakeningUrge();
         }
       }
 
-      // 2. CYBER-BIOLOGICAL VITALITY & KINEMATICS (Only when Active & Running)
+      // 2. CYBER-BIOLOGICAL VITALITY & MULTI-AGENT KINEMATICS (Only when Active & Running)
       if (isRunning && awakeningPhaseRef.current === 'ACTIVE') {
-        const effectiveSpeed = agent.currentSpeed * speed;
-
-        // A. Regrow consumed nutrients over time
+        // A. Regrow consumed nutrients over time (once per frame)
         currentEntities.forEach((ent) => {
           if (ent.type === 'nutrient' && ent.isConsumed) {
             ent.regrowthTimer = Math.max(0, (ent.regrowthTimer || 18) - dt);
@@ -775,419 +1186,353 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           }
         });
 
-        // B. Metabolic Energy Consumption
-        const speedRatio = agent.currentSpeed / (agent.maxSpeed || 1.6);
-        const kineticBurn = speedRatio * 1.4;
-        const pingBurn = agent.isPinging ? 3.0 : 0;
-        const totalBurn = (0.55 + kineticBurn + pingBurn) * dt;
-        agent.energy = Math.max(0, agent.energy - totalBurn);
+        // B. Decrement communication cooldowns & speech bubble lifetimes
+        agentsRef.current.forEach((org) => {
+          if (org.commCooldown > 0) org.commCooldown = Math.max(0, org.commCooldown - dt);
+          if (org.speechBubble) {
+            org.speechBubble.timer -= dt;
+            if (org.speechBubble.timer <= 0) {
+              org.speechBubble = undefined;
+            }
+          }
+        });
 
-        // C. Starvation or Natural Recovery
-        if (agent.energy <= 0) {
-          // Starvation cellular damage
-          agent.health = Math.max(0, agent.health - 4.5 * dt);
-          agent.stability = Math.max(0.1, agent.stability - 0.05 * dt);
-        } else if (agent.energy > 70 && agent.health < 100) {
-          // Full stomach cellular recovery
-          agent.health = Math.min(100, agent.health + 1.2 * dt);
+        // C. Inter-Organism Proximity Check (Autonomous Social Encounter within 180px)
+        const orgs = agentsRef.current;
+        for (let i = 0; i < orgs.length; i++) {
+          for (let j = i + 1; j < orgs.length; j++) {
+            const orgA = orgs[i];
+            const orgB = orgs[j];
+            const dist = Math.hypot(orgA.x - orgB.x, orgA.y - orgB.y);
+            if (dist <= 180 && orgA.commCooldown <= 0 && orgB.commCooldown <= 0) {
+              orgA.commCooldown = 15;
+              orgB.commCooldown = 15;
+              triggerInterOrganismCommunion(orgA, orgB, dist);
+            }
+          }
         }
 
-        // Starvation Alert Axiom Trigger
-        if (agent.energy < 20 && !agent.starvationWarningFired) {
-          agent.starvationWarningFired = true;
-          setInnerMonologue('METABOLIC COLLAPSE WARNING: Cellular energy reserves below 20%. Starvation imminent unless nutrient biomass is ingested immediately.');
-          setAxioms((prev) => [
-            {
-              id: `ax-starve-${Date.now()}`,
-              turn: prev.length,
-              category: 'awakening',
-              text: 'Axiom of Primal Urge: Organisms in metabolic exhaustion $\\frac{d\\mathcal{E}}{dt} < 0$ abandon abstract reflection to prioritize physical sustenance vectors.',
-              timestamp: new Date().toLocaleTimeString(),
-            },
-            ...prev,
-          ]);
-        }
-        if (agent.energy > 40) agent.starvationWarningFired = false;
+        // D. Parallel Kinematics & Biology Loop for ALL Organisms
+        agentsRef.current.forEach((agent) => {
+          const isPrimary = agent.id === primaryAgent.id;
 
-        // D. Sanctuary Aura (Beacon Healing)
-        const inBeacon = currentEntities.find(
-          (e) => e.type === 'beacon' && Math.hypot(e.x - agent.x, e.y - agent.y) < e.radius + 45
-        );
-        if (inBeacon) {
-          agent.health = Math.min(100, agent.health + 7.5 * dt);
-          agent.energy = Math.min(100, agent.energy + 1.2 * dt);
-          agent.fear = Math.max(0, agent.fear - 0.25 * dt);
-          agent.stability = Math.min(1.0, agent.stability + 0.1 * dt);
-        }
+          // 1. Metabolic Energy Consumption
+          const speedRatio = agent.currentSpeed / (agent.maxSpeed || 1.6);
+          const kineticBurn = speedRatio * 1.4;
+          const pingBurn = agent.isPinging ? 3.0 : 0;
+          const totalBurn = (0.55 + kineticBurn + pingBurn) * dt;
+          agent.energy = Math.max(0, agent.energy - totalBurn);
 
-        // E. Anomaly Trauma Hazard
-        const inAnomaly = currentEntities.find(
-          (e) => e.type === 'anomaly' && Math.hypot(e.x - agent.x, e.y - agent.y) < e.radius + 35
-        );
-        if (inAnomaly) {
-          agent.health = Math.max(0, agent.health - 14.0 * dt);
-          agent.fear = Math.min(1.0, agent.fear + 0.3 * dt);
-          agent.stability = Math.max(0.1, agent.stability - 0.15 * dt);
-          spawnParticles(agent.x, agent.y, 2, '#f43f5e');
-        }
+          // 2. Starvation or Natural Recovery
+          if (agent.energy <= 0) {
+            agent.health = Math.max(0, agent.health - 4.5 * dt);
+            agent.stability = Math.max(0.1, agent.stability - 0.05 * dt);
+          } else if (agent.energy > 70 && agent.health < 100) {
+            agent.health = Math.min(100, agent.health + 1.2 * dt);
+          }
 
-        // F. Evolution Epoch Transitions
-        if (agent.sapience >= 25 && agent.epoch === 'PROTO_ORGANISM') {
-          agent.epoch = 'FORAGER';
-          agent.maxSpeed = 0.88;
-          agent.fovRadius = 260;
-          spawnParticles(agent.x, agent.y, 24, '#38bdf8', 'EVOLUTION: FORAGER');
-          setInnerMonologue('EVOLUTIONARY LEAP: Neural synapses interconnected. Acquired Epoch 1: Forager. Movement velocity and olfactory scent radius expanded.');
-          setAxioms((prev) => [
-            {
-              id: `ax-evo-${Date.now()}`,
-              turn: prev.length,
-              category: 'discovery',
-              text: 'Evolutionary Transition [Epoch I - Forager]: Acquired sensory specialization. Olfactory nutrient detection expanded to 550px.',
-              timestamp: new Date().toLocaleTimeString(),
-            },
-            ...prev,
-          ]);
-        } else if (agent.sapience >= 55 && agent.epoch === 'FORAGER') {
-          agent.epoch = 'CARTOGRAPHER';
-          agent.maxSpeed = 1.05;
-          agent.fovRadius = 290;
-          spawnParticles(agent.x, agent.y, 30, '#a855f7', 'EVOLUTION: CARTOGRAPHER');
-          setInnerMonologue('EVOLUTIONARY LEAP: Spatial hypergraph consolidated into persistent memory. Acquired Epoch 2: Cartographer.');
-          setAxioms((prev) => [
-            {
-              id: `ax-evo-${Date.now()}`,
-              turn: prev.length,
-              category: 'discovery',
-              text: 'Evolutionary Transition [Epoch II - Cartographer]: Episodic coordinate memory stabilized. The organism builds topological graphs of feeding grounds.',
-              timestamp: new Date().toLocaleTimeString(),
-            },
-            ...prev,
-          ]);
-        } else if (agent.sapience >= 80 && agent.epoch === 'CARTOGRAPHER') {
-          agent.epoch = 'TRANSCENDENT';
-          agent.maxSpeed = 1.25;
-          spawnParticles(agent.x, agent.y, 40, '#f59e0b', 'EVOLUTION: TRANSCENDENT');
-          setInnerMonologue('EVOLUTIONARY LEAP: The organism transcends biological fragility. Complete synergy between mind and substrate achieved.');
-          setAxioms((prev) => [
-            {
-              id: `ax-evo-${Date.now()}`,
-              turn: prev.length,
-              category: 'discovery',
-              text: 'Evolutionary Transition [Epoch III - Transcendent Mind]: Consciousness achieves self-sustained negentropy $\\frac{dS}{dt} < 0$.',
-              timestamp: new Date().toLocaleTimeString(),
-            },
-            ...prev,
-          ]);
-        }
-
-        // Pheromone Trail Spores (Drop every 0.35s)
-        if (Math.random() < 0.12 && agent.currentSpeed > 0.2) {
-          agent.pheromones.push({ x: agent.x, y: agent.y, opacity: 0.65 });
-          if (agent.pheromones.length > 55) agent.pheromones.shift();
-        }
-
-        // G. Autonomous Instinct Decision Engine
-        if (controlMode === 'auto') {
-          // Check perceived objects in FOV
-          const inCone = currentEntities
-            .map((e) => {
-              const dx = e.x - agent.x;
-              const dy = e.y - agent.y;
-              const dist = Math.hypot(dx, dy);
-              let angleToObj = Math.atan2(dy, dx);
-              let diff = angleToObj - agent.heading;
-              while (diff > Math.PI) diff -= Math.PI * 2;
-              while (diff < -Math.PI) diff += Math.PI * 2;
-              return { entity: e, distance: dist, bearing: diff, angleToObj };
-            })
-            .filter((item) => {
-              return item.distance <= agent.fovRadius && Math.abs(item.bearing) <= agent.fovAngle / 2;
-            });
-
-          // Check if any entity is seen for the FIRST time!
-          inCone.forEach((item) => {
-            if (!discoveredEntityIdsRef.current.has(item.entity.id)) {
-              discoveredEntityIdsRef.current.add(item.entity.id);
-              setDiscoveredEntityIds(Array.from(discoveredEntityIdsRef.current));
-              const distPx = Math.round(item.distance);
-              let discAxiom = '';
-              let monologueUpdate = '';
-
-              if (item.entity.type === 'nutrient') {
-                monologueUpdate = `DISCOVERY: Olfactory sensors intersect organic nutrient cluster '${item.entity.name}' at ${distPx}px. Biomass can be consumed for caloric restoration.`;
-                discAxiom = `Encountered biological nutrient locus '${item.entity.name}'. Biomass ingestion provides metabolic negentropy $\\Delta \\mathcal{E} > 0$.`;
-                agent.sapience = Math.min(100, agent.sapience + 4);
-              } else if (item.entity.type === 'monolith') {
-                monologueUpdate = `DISCOVERY: Visual radar intersects an uncatalogued locus: '${item.entity.name}' at distance ${distPx}px. Its invariant structure persists across observation.`;
-                discAxiom = `Perceptual contact with invariant structure '${item.entity.name}' at $d \\approx ${distPx}\\text{px}$. Object permanence holds across coordinate shifts.`;
-                agent.sapience = Math.min(100, agent.sapience + 6);
-              } else if (item.entity.type === 'glyph') {
-                monologueUpdate = `DISCOVERY: Inscription detected! '${item.entity.name}' projects symbolic logic into my sensory buffer.`;
-                discAxiom = `Encountered mathematical constraint '${item.entity.name}'. Invariant relation $\\mathcal{R}(x,y)$ verified in the physical substrate.`;
-                agent.sapience = Math.min(100, agent.sapience + 7);
-              } else if (item.entity.type === 'anomaly') {
-                monologueUpdate = `CRITICAL ALERT: High-entropy singularity '${item.entity.name}' detected at ${distPx}px! Entropy gradient threatens substrate coherence.`;
-                discAxiom = `Decoherence boundary discovered at $d \\approx ${distPx}\\text{px}$. Entropy gradient $\\nabla S > 0$ triggers urgent avoidance protocol.`;
-                agent.fear = Math.min(1.0, agent.fear + 0.35);
-              } else {
-                monologueUpdate = `DISCOVERY: Beacon anchor '${item.entity.name}' discovered. Radiates harmonic stability and cellular regeneration.`;
-                discAxiom = `Equilibrium anchor discovered at $d \\approx ${distPx}\\text{px}$. Acts as thermodynamic stabilizer.`;
-              }
-
-              setInnerMonologue(monologueUpdate);
+          // Starvation Warning Axiom
+          if (agent.energy < 20 && !agent.starvationWarningFired) {
+            agent.starvationWarningFired = true;
+            if (isPrimary) {
+              setInnerMonologue(`[${agent.name}] METABOLIC COLLAPSE WARNING: Cellular reserves below 20%. Starvation imminent unless nutrient biomass is ingested.`);
               setAxioms((prev) => [
                 {
-                  id: `ax-disc-${Date.now()}`,
+                  id: `ax-starve-${Date.now()}`,
                   turn: prev.length,
-                  category: 'discovery',
-                  text: discAxiom,
+                  category: 'awakening',
+                  text: `Axiom of Primal Urge (${agent.name}): Organism in metabolic exhaustion $\\frac{d\\mathcal{E}}{dt} < 0$ prioritizes physical sustenance vectors.`,
                   timestamp: new Date().toLocaleTimeString(),
                 },
                 ...prev,
               ]);
             }
-          });
+          }
+          if (agent.energy > 40) agent.starvationWarningFired = false;
 
-          // Check for nearby Food Consumption (Feeding Touch)
-          const edibleFood = currentEntities.find(
-            (e) => e.type === 'nutrient' && !e.isConsumed && Math.hypot(e.x - agent.x, e.y - agent.y) <= e.radius + 18
+          // 3. Sanctuary Aura (Beacon Healing)
+          const inBeacon = currentEntities.find(
+            (e) => e.type === 'beacon' && Math.hypot(e.x - agent.x, e.y - agent.y) < e.radius + 45
           );
-          if (edibleFood) {
-            // FEEDING CONSUMPTION EVENT!
-            edibleFood.isConsumed = true;
-            edibleFood.regrowthTimer = 18; // 18 seconds regrowth cycle
-            const gain = edibleFood.nutritionValue || 45;
-            agent.energy = Math.min(100, agent.energy + gain);
-            agent.health = Math.min(100, agent.health + 15);
-            agent.sapience = Math.min(100, agent.sapience + 8);
-            agent.foodsEatenCount = (agent.foodsEatenCount || 0) + 1;
-            agent.motorIntent = 'FEEDING';
-
-            // Save to known episodic feeding memory
-            agent.knownFoodSites.push({ x: edibleFood.x, y: edibleFood.y, time: Date.now() });
-            if (agent.knownFoodSites.length > 5) agent.knownFoodSites.shift();
-
-            spawnParticles(edibleFood.x, edibleFood.y, 16, '#22c55e', `+${gain} ENERGY`);
-            setInnerMonologue(`Biomass assimilated! Ingested '${edibleFood.name}'. Metabolic energy restored to ${Math.round(agent.energy)}%.`);
-            setAxioms((prev) => [
-              {
-                id: `ax-feed-${Date.now()}`,
-                turn: prev.length,
-                category: 'discovery',
-                text: `Metabolic Homeostasis: Assimilating nutrient biomass increases cellular energy by $\\Delta \\mathcal{E} = +${gain}$, halting entropic decay.`,
-                timestamp: new Date().toLocaleTimeString(),
-              },
-              ...prev,
-            ]);
+          if (inBeacon) {
+            agent.health = Math.min(100, agent.health + 7.5 * dt);
+            agent.energy = Math.min(100, agent.energy + 1.2 * dt);
+            agent.fear = Math.max(0, agent.fear - 0.25 * dt);
+            agent.stability = Math.min(1.0, agent.stability + 0.1 * dt);
           }
 
-          // Organism Decision Matrix
-          const anomalyInFov = inCone.find((p) => p.entity.type === 'anomaly');
-          const availableNutrients = currentEntities.filter((e) => e.type === 'nutrient' && !e.isConsumed);
-
-          // 1. Threat Avoidance (Highest Priority)
-          if (anomalyInFov && anomalyInFov.distance < 170) {
-            agent.motorIntent = 'RETREATING';
-            agent.targetHeading = agent.heading + Math.PI * 0.75;
-            agent.fear = Math.min(1.0, agent.fear + 0.005);
-            agent.stability = Math.max(0.1, agent.stability - 0.003);
+          // 4. Anomaly Trauma Hazard
+          const inAnomaly = currentEntities.find(
+            (e) => e.type === 'anomaly' && Math.hypot(e.x - agent.x, e.y - agent.y) < e.radius + 35
+          );
+          if (inAnomaly) {
+            agent.health = Math.max(0, agent.health - 14.0 * dt);
+            agent.fear = Math.min(1.0, agent.fear + 0.3 * dt);
+            agent.stability = Math.max(0.1, agent.stability - 0.15 * dt);
+            spawnParticles(agent.x, agent.y, 2, '#f43f5e');
           }
-          // 2. Critical Health Recovery (Seek Sanctuary)
-          else if (agent.health < 35) {
-            const nearestBeacon = currentEntities.find((e) => e.type === 'beacon');
-            if (nearestBeacon) {
-              agent.motorIntent = 'SEEKING_SANCTUARY';
-              agent.targetHeading = Math.atan2(nearestBeacon.y - agent.y, nearestBeacon.x - agent.x);
+
+          // 5. Evolutionary Epoch Transitions
+          if (agent.sapience >= 25 && agent.epoch === 'PROTO_ORGANISM') {
+            agent.epoch = 'FORAGER';
+            agent.maxSpeed = 0.88;
+            agent.fovRadius = 260;
+            spawnParticles(agent.x, agent.y, 24, agent.colorTheme, `EVOLUTION: ${agent.name} FORAGER`);
+            if (isPrimary) {
+              setInnerMonologue(`[${agent.name}] EVOLUTIONARY LEAP: Acquired Epoch 1: Forager. Movement velocity and olfactory scent radius expanded.`);
+            }
+          } else if (agent.sapience >= 55 && agent.epoch === 'FORAGER') {
+            agent.epoch = 'CARTOGRAPHER';
+            agent.maxSpeed = 1.05;
+            agent.fovRadius = 290;
+            spawnParticles(agent.x, agent.y, 30, '#a855f7', `EVOLUTION: ${agent.name} CARTOGRAPHER`);
+            if (isPrimary) {
+              setInnerMonologue(`[${agent.name}] EVOLUTIONARY LEAP: Spatial hypergraph consolidated into persistent memory. Acquired Epoch 2: Cartographer.`);
+            }
+          } else if (agent.sapience >= 80 && agent.epoch === 'CARTOGRAPHER') {
+            agent.epoch = 'TRANSCENDENT';
+            agent.maxSpeed = 1.25;
+            spawnParticles(agent.x, agent.y, 40, '#f59e0b', `EVOLUTION: ${agent.name} TRANSCENDENT`);
+            if (isPrimary) {
+              setInnerMonologue(`[${agent.name}] EVOLUTIONARY LEAP: Mind transcends biological fragility. Complete synergy between mind and substrate achieved.`);
             }
           }
-          // 3. Foraging Urge (Dominates when Energy < 60)
-          else if (agent.energy < 60 && availableNutrients.length > 0) {
-            let closestNutrient = availableNutrients[0];
-            let closestDist = Math.hypot(closestNutrient.x - agent.x, closestNutrient.y - agent.y);
-            availableNutrients.forEach((nut) => {
-              const d = Math.hypot(nut.x - agent.x, nut.y - agent.y);
-              if (d < closestDist) {
-                closestDist = d;
-                closestNutrient = nut;
+
+          // Pheromone Trail Spores
+          if (Math.random() < 0.12 && agent.currentSpeed > 0.2) {
+            agent.pheromones.push({ x: agent.x, y: agent.y, opacity: 0.65 });
+            if (agent.pheromones.length > 45) agent.pheromones.shift();
+          }
+
+          // 6. Instinct & Motor Decision Engine
+          const isManual = controlMode === 'manual' && isPrimary;
+
+          if (!isManual) {
+            // Perceived objects in agent's sensory cone
+            const inCone = currentEntities
+              .map((e) => {
+                const dx = e.x - agent.x;
+                const dy = e.y - agent.y;
+                const dist = Math.hypot(dx, dy);
+                let angleToObj = Math.atan2(dy, dx);
+                let diff = angleToObj - agent.heading;
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                return { entity: e, distance: dist, bearing: diff, angleToObj };
+              })
+              .filter((item) => item.distance <= agent.fovRadius && Math.abs(item.bearing) <= agent.fovAngle / 2);
+
+            // First time discovery
+            inCone.forEach((item) => {
+              if (!discoveredEntityIdsRef.current.has(item.entity.id)) {
+                discoveredEntityIdsRef.current.add(item.entity.id);
+                setDiscoveredEntityIds(Array.from(discoveredEntityIdsRef.current));
+                const distPx = Math.round(item.distance);
+                if (isPrimary) {
+                  setInnerMonologue(`[${agent.name}] DISCOVERY: Intersected ${item.entity.name} at ${distPx}px.`);
+                  setAxioms((prev) => [
+                    {
+                      id: `ax-disc-${Date.now()}-${Math.random()}`,
+                      turn: prev.length,
+                      category: 'discovery',
+                      text: `[${agent.name}] Perceptual contact with ${item.entity.name} ($d \\approx ${distPx}\\text{px}$). Object persistence cataloged.`,
+                      timestamp: new Date().toLocaleTimeString(),
+                    },
+                    ...prev,
+                  ]);
+                }
+                agent.sapience = Math.min(100, agent.sapience + 5);
               }
             });
 
-            agent.motorIntent = 'FORAGING';
-            agent.targetHeading = Math.atan2(closestNutrient.y - agent.y, closestNutrient.x - agent.x);
-          }
-          // 4. Memory Navigation (Starving with no visible food -> backtrack to known food coordinates)
-          else if (agent.energy < 30 && agent.knownFoodSites.length > 0) {
-            const lastSite = agent.knownFoodSites[agent.knownFoodSites.length - 1];
-            agent.motorIntent = 'FORAGING';
-            agent.targetHeading = Math.atan2(lastSite.y - agent.y, lastSite.x - agent.x);
-          }
-          // 5. Inspect Objects in Vision Cone
-          else if (inCone.length > 0) {
-            const target = inCone[0];
-            if (target.distance > 60) {
-              agent.motorIntent = 'APPROACHING';
-              agent.targetHeading = target.angleToObj;
-            } else {
-              agent.motorIntent = 'ORBITING';
-              agent.targetHeading = target.angleToObj + Math.PI / 2;
-              if (target.entity.type === 'glyph' || target.entity.type === 'monolith') {
-                agent.sapience = Math.min(100, agent.sapience + 0.02);
+            // Feeding touch check
+            const edibleFood = currentEntities.find(
+              (e) => e.type === 'nutrient' && !e.isConsumed && Math.hypot(e.x - agent.x, e.y - agent.y) <= e.radius + 18
+            );
+            if (edibleFood) {
+              edibleFood.isConsumed = true;
+              edibleFood.regrowthTimer = 18;
+              const gain = edibleFood.nutritionValue || 45;
+              agent.energy = Math.min(100, agent.energy + gain);
+              agent.health = Math.min(100, agent.health + 15);
+              agent.sapience = Math.min(100, agent.sapience + 8);
+              agent.foodsEatenCount = (agent.foodsEatenCount || 0) + 1;
+              agent.motorIntent = 'FEEDING';
+              agent.knownFoodSites.push({ x: edibleFood.x, y: edibleFood.y, time: Date.now() });
+              if (agent.knownFoodSites.length > 5) agent.knownFoodSites.shift();
+
+              spawnParticles(edibleFood.x, edibleFood.y, 16, '#22c55e', `+${gain} E [${agent.name}]`);
+              if (isPrimary) {
+                setInnerMonologue(`[${agent.name}] Biomass assimilated from '${edibleFood.name}'. Metabolic energy restored to ${Math.round(agent.energy)}%.`);
               }
             }
+
+            // Decision Priority
+            const anomalyInFov = inCone.find((p) => p.entity.type === 'anomaly');
+            const availableNutrients = currentEntities.filter((e) => e.type === 'nutrient' && !e.isConsumed);
+
+            if (anomalyInFov && anomalyInFov.distance < 170) {
+              agent.motorIntent = 'RETREATING';
+              agent.targetHeading = agent.heading + Math.PI * 0.75;
+              agent.fear = Math.min(1.0, agent.fear + 0.005);
+            } else if (agent.health < 35) {
+              const nearestBeacon = currentEntities.find((e) => e.type === 'beacon');
+              if (nearestBeacon) {
+                agent.motorIntent = 'SEEKING_SANCTUARY';
+                agent.targetHeading = Math.atan2(nearestBeacon.y - agent.y, nearestBeacon.x - agent.x);
+              }
+            } else if (agent.energy < 60 && availableNutrients.length > 0) {
+              let closestNut = availableNutrients[0];
+              let minDist = Math.hypot(closestNut.x - agent.x, closestNut.y - agent.y);
+              availableNutrients.forEach((nut) => {
+                const d = Math.hypot(nut.x - agent.x, nut.y - agent.y);
+                if (d < minDist) {
+                  minDist = d;
+                  closestNut = nut;
+                }
+              });
+              agent.motorIntent = 'FORAGING';
+              agent.targetHeading = Math.atan2(closestNut.y - agent.y, closestNut.x - agent.x);
+            } else if (agent.energy < 30 && agent.knownFoodSites.length > 0) {
+              const lastSite = agent.knownFoodSites[agent.knownFoodSites.length - 1];
+              agent.motorIntent = 'FORAGING';
+              agent.targetHeading = Math.atan2(lastSite.y - agent.y, lastSite.x - agent.x);
+            } else if (inCone.length > 0) {
+              const target = inCone[0];
+              if (target.distance > 60) {
+                agent.motorIntent = 'APPROACHING';
+                agent.targetHeading = target.angleToObj;
+              } else {
+                agent.motorIntent = 'ORBITING';
+                agent.targetHeading = target.angleToObj + Math.PI / 2;
+                if (target.entity.type === 'glyph' || target.entity.type === 'monolith') {
+                  agent.sapience = Math.min(100, agent.sapience + 0.02);
+                }
+              }
+            } else {
+              agent.motorIntent = 'WANDERING';
+              if (Math.random() < 0.02) {
+                agent.targetHeading += (Math.random() - 0.5) * 1.5;
+              }
+            }
+
+            // Organic target speed
+            let targetSpeed = 0.62;
+            if (agent.motorIntent === 'FEEDING') targetSpeed = 0.16;
+            else if (agent.motorIntent === 'INSPECTING' || agent.motorIntent === 'ORBITING') targetSpeed = 0.38;
+            else if (agent.motorIntent === 'FORAGING') targetSpeed = 0.72;
+            else if (agent.motorIntent === 'RETREATING') targetSpeed = 0.95;
+            else if (agent.motorIntent === 'SEEKING_SANCTUARY') targetSpeed = 0.78;
+            else targetSpeed = 0.55;
+
+            targetSpeed = Math.min(targetSpeed, agent.maxSpeed);
+            agent.currentSpeed += (targetSpeed - agent.currentSpeed) * 0.05 * speed;
+
+            let headingDiff = agent.targetHeading - agent.heading;
+            while (headingDiff > Math.PI) headingDiff -= Math.PI * 2;
+            while (headingDiff < -Math.PI) headingDiff += Math.PI * 2;
+            agent.heading += headingDiff * 0.038 * speed;
+
+            const effectiveSpeed = agent.currentSpeed * speed;
+            agent.vx = Math.cos(agent.heading) * effectiveSpeed;
+            agent.vy = Math.sin(agent.heading) * effectiveSpeed;
+          } else {
+            // Manual friction
+            agent.vx *= 0.94;
+            agent.vy *= 0.94;
           }
-          // 6. Default Autonomous Exploration / Wandering
-          else {
-            agent.motorIntent = 'WANDERING';
-            if (Math.random() < 0.02) {
-              agent.targetHeading += (Math.random() - 0.5) * 1.5;
+
+          // Articulated trailing body segments
+          if (!agent.bodySegments || agent.bodySegments.length === 0) {
+            agent.bodySegments = Array.from({ length: 6 }, () => ({ x: agent.x, y: agent.y }));
+          } else {
+            let prevX = agent.x;
+            let prevY = agent.y;
+            agent.bodySegments.forEach((seg) => {
+              const followRate = 0.35;
+              seg.x += (prevX - seg.x) * followRate;
+              seg.y += (prevY - seg.y) * followRate;
+              prevX = seg.x;
+              prevY = seg.y;
+            });
+          }
+
+          // Update position & distance
+          const stepDist = Math.hypot(agent.vx, agent.vy);
+          agent.x += agent.vx;
+          agent.y += agent.vy;
+          agent.distanceTraveled += stepDist;
+
+          // Boundary bouncing
+          const pad = 30;
+          if (agent.x < pad) {
+            agent.x = pad;
+            agent.targetHeading = 0;
+            agent.heading = 0;
+          } else if (agent.x > width - pad) {
+            agent.x = width - pad;
+            agent.targetHeading = Math.PI;
+            agent.heading = Math.PI;
+          }
+          if (agent.y < pad) {
+            agent.y = pad;
+            agent.targetHeading = Math.PI / 2;
+            agent.heading = Math.PI / 2;
+          } else if (agent.y > height - pad) {
+            agent.y = height - pad;
+            agent.targetHeading = -Math.PI / 2;
+            agent.heading = -Math.PI / 2;
+          }
+
+          // Sonar expansion
+          if (agent.isPinging) {
+            agent.sonarRadius += 4.5 * speed;
+            if (agent.sonarRadius > 380) {
+              agent.isPinging = false;
+              agent.sonarRadius = 0;
             }
           }
-
-          // Natural Organic Target Speeds based on intent
-          let targetSpeed = 0.62;
-          if (agent.motorIntent === 'FEEDING') targetSpeed = 0.16;
-          else if (agent.motorIntent === 'INSPECTING' || agent.motorIntent === 'ORBITING') targetSpeed = 0.38;
-          else if (agent.motorIntent === 'FORAGING') targetSpeed = 0.72;
-          else if (agent.motorIntent === 'RETREATING') targetSpeed = 0.95;
-          else if (agent.motorIntent === 'SEEKING_SANCTUARY') targetSpeed = 0.78;
-          else targetSpeed = 0.55;
-
-          targetSpeed = Math.min(targetSpeed, agent.maxSpeed);
-
-          // Smooth natural acceleration / deceleration
-          agent.currentSpeed += (targetSpeed - agent.currentSpeed) * 0.05 * speed;
-
-          // Smooth heading interpolation (gentle organic banking)
-          let headingDiff = agent.targetHeading - agent.heading;
-          while (headingDiff > Math.PI) headingDiff -= Math.PI * 2;
-          while (headingDiff < -Math.PI) headingDiff += Math.PI * 2;
-          agent.heading += headingDiff * 0.038 * speed;
-
-          // Velocity vector
-          const effectiveSpeed = agent.currentSpeed * speed;
-          agent.vx = Math.cos(agent.heading) * effectiveSpeed;
-          agent.vy = Math.sin(agent.heading) * effectiveSpeed;
-        }
-
-        // Friction when manual
-        if (controlMode === 'manual') {
-          agent.vx *= 0.94;
-          agent.vy *= 0.94;
-        }
-
-        // Update articulated trailing body segments for realistic animal locomotion
-        if (!agent.bodySegments || agent.bodySegments.length === 0) {
-          agent.bodySegments = Array.from({ length: 6 }, () => ({ x: agent.x, y: agent.y }));
-        } else {
-          let prevX = agent.x;
-          let prevY = agent.y;
-          agent.bodySegments.forEach((seg) => {
-            const followRate = 0.35;
-            seg.x += (prevX - seg.x) * followRate;
-            seg.y += (prevY - seg.y) * followRate;
-            prevX = seg.x;
-            prevY = seg.y;
-          });
-        }
-
-
-
-        // Update position & distance traveled
-        const stepDist = Math.hypot(agent.vx, agent.vy);
-        agent.x += agent.vx;
-        agent.y += agent.vy;
-        agent.distanceTraveled += stepDist;
-
-        // Autonomous Exploration Axiom Trigger (every 180px traveled in empty space)
-        if (agent.distanceTraveled - agent.lastAxiomDistance > 180) {
-          agent.lastAxiomDistance = agent.distanceTraveled;
-          const pxTraveled = Math.round(agent.distanceTraveled);
-          const axiomsPool = [
-            `Continuous trajectory displacement $\\int \\vec{v} \\, dt = ${pxTraveled}\\text{px}$ confirms spatial continuity without metric tears.`,
-            `Isotropic vacuum verified: metric tensor satisfies $g_{\\mu\\nu} = \\eta_{\\mu\\nu}$ across local coordinates $(X: ${Math.round(agent.x)}, Y: ${Math.round(agent.y)})$.`,
-            `Kinematic equilibrium: velocity vector $\\vec{v} = (${agent.vx.toFixed(1)}, ${agent.vy.toFixed(1)})$ maintains momentum against vacuum resistance.`,
-          ];
-          const chosen = axiomsPool[Math.floor(Math.random() * axiomsPool.length)];
-          setAxioms((prev) => [
-            {
-              id: `ax-step-${Date.now()}`,
-              turn: prev.length,
-              category: 'motion',
-              text: chosen,
-              timestamp: new Date().toLocaleTimeString(),
-            },
-            ...prev,
-          ]);
-        }
-
-        // Boundaries & Bounce
-        const pad = 30;
-        if (agent.x < pad) {
-          agent.x = pad;
-          agent.targetHeading = 0;
-          agent.heading = 0;
-        } else if (agent.x > width - pad) {
-          agent.x = width - pad;
-          agent.targetHeading = Math.PI;
-          agent.heading = Math.PI;
-        }
-        if (agent.y < pad) {
-          agent.y = pad;
-          agent.targetHeading = Math.PI / 2;
-          agent.heading = Math.PI / 2;
-        } else if (agent.y > height - pad) {
-          agent.y = height - pad;
-          agent.targetHeading = -Math.PI / 2;
-          agent.heading = -Math.PI / 2;
-        }
+        });
       }
 
-      // Sonar ping expansion
-      if (agent.isPinging) {
-        agent.sonarRadius += 4.5 * speed;
-        if (agent.sonarRadius > 380) {
-          agent.isPinging = false;
-          agent.sonarRadius = 0;
-        }
-      }
-
-      // 3. TELEMETRY & PERCEPTION HUD REFRESH
+      // 3. TELEMETRY & PERCEPTION HUD REFRESH (Focused on Primary Selected Organism)
       telemetryCooldown += dt;
       if (telemetryCooldown > 0.2) {
         telemetryCooldown = 0;
         setAgentTelemetry({
-          x: Math.round(agent.x),
-          y: Math.round(agent.y),
-          headingDeg: Math.round(((agent.heading * 180) / Math.PI + 360) % 360),
-          curiosity: agent.curiosity,
-          fear: agent.fear,
-          stability: agent.stability,
-          epistemicHunger: agent.epistemicHunger,
-          health: agent.health,
-          energy: agent.energy,
-          sapience: agent.sapience,
-          epoch: agent.epoch,
-          foodsEaten: agent.foodsEatenCount || 0,
-          intent: agent.motorIntent,
-          speed: Math.round(Math.hypot(agent.vx, agent.vy) * 10) / 10,
+          x: Math.round(primaryAgent.x),
+          y: Math.round(primaryAgent.y),
+          headingDeg: Math.round(((primaryAgent.heading * 180) / Math.PI + 360) % 360),
+          curiosity: primaryAgent.curiosity,
+          fear: primaryAgent.fear,
+          stability: primaryAgent.stability,
+          epistemicHunger: primaryAgent.epistemicHunger,
+          health: primaryAgent.health,
+          energy: primaryAgent.energy,
+          sapience: primaryAgent.sapience,
+          epoch: primaryAgent.epoch,
+          foodsEaten: primaryAgent.foodsEatenCount || 0,
+          intent: primaryAgent.motorIntent,
+          speed: Math.round(Math.hypot(primaryAgent.vx, primaryAgent.vy) * 10) / 10,
+          name: primaryAgent.name,
+          colorTheme: primaryAgent.colorTheme,
         });
 
-        // Compute perceived list for HUD
+        // Compute perceived list for HUD from primary organism perspective
         const inFov = currentEntities
           .map((e) => {
-            const dx = e.x - agent.x;
-            const dy = e.y - agent.y;
+            const dx = e.x - primaryAgent.x;
+            const dy = e.y - primaryAgent.y;
             const dist = Math.hypot(dx, dy);
             let angleToObj = Math.atan2(dy, dx);
-            let diff = angleToObj - agent.heading;
+            let diff = angleToObj - primaryAgent.heading;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
             return {
               entity: e,
               distance: dist,
               bearingDeg: Math.round((diff * 180) / Math.PI),
-              inCone: dist <= agent.fovRadius && Math.abs(diff) <= agent.fovAngle / 2,
+              inCone: dist <= primaryAgent.fovRadius && Math.abs(diff) <= primaryAgent.fovAngle / 2,
               isNewlyDiscovered: !discoveredEntityIdsRef.current.has(e.id),
             };
           })
@@ -1196,7 +1541,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         setPerceivedEntities(inFov);
       }
 
-      // 4. DRAW GRAPHICS (Earthly Cyber-Terrarium Biosphere)
+      // 4. DRAW GRAPHICS (Multi-Agent Earthly Cyber-Terrarium Biosphere)
       ctx.clearRect(0, 0, width, height);
 
       // Living Terrarium Earth Substrate
@@ -1215,7 +1560,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       ctx.fillStyle = terrariumGrad;
       ctx.fillRect(0, 0, width, height);
 
-      // Topographical Elevation Contour Isolines (Geographical Elevation Map)
+      // Topographical Elevation Contour Isolines
       ctx.save();
       const contourSteps = 5;
       for (let c = 1; c <= contourSteps; c++) {
@@ -1256,26 +1601,6 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       }
       ctx.stroke();
 
-      // Delicate natural soil survey coordinates
-      ctx.fillStyle = 'rgba(110, 160, 130, 0.25)';
-      ctx.font = '9px monospace';
-      for (let x = 96; x < width; x += 192) {
-        ctx.fillText(`GEO:${x}`, x + 4, 15);
-      }
-      for (let y = 96; y < height; y += 192) {
-        ctx.fillText(`ALT:${y}`, 6, y - 4);
-      }
-
-      // Volumetric Canopy Sunlight Beam from top-left foliage
-      ctx.save();
-      const sunbeam = ctx.createLinearGradient(0, 0, width * 0.75, height * 0.75);
-      sunbeam.addColorStop(0, 'rgba(254, 240, 138, 0.04)');
-      sunbeam.addColorStop(0.4, 'rgba(52, 211, 153, 0.015)');
-      sunbeam.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = sunbeam;
-      ctx.fillRect(0, 0, width, height);
-      ctx.restore();
-
       // Atmospheric Drifting Bio-Spores & Fireflies
       ambientSporesRef.current.forEach((spore) => {
         spore.x += spore.vx;
@@ -1292,79 +1617,57 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         ctx.fill();
       });
 
-      // Perimeter Terrarium Boundary Ring (Earthen Stone Verge)
+      // Perimeter Terrarium Boundary Ring
       ctx.strokeStyle = 'rgba(34, 197, 94, 0.2)';
       ctx.lineWidth = 2;
       ctx.strokeRect(16, 16, width - 32, height - 32);
 
-      // Sonar Echo Pulse Wave (Biological Sensory Echolocation)
-      if (agent.isPinging && agent.sonarRadius > 0) {
-        const alpha = Math.max(0, 1 - agent.sonarRadius / 380);
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(agent.x, agent.y, agent.sonarRadius, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(52, 211, 153, ${alpha * 0.75})`;
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-        ctx.restore();
+      // E. Draw Harmonic Resonance Chords between communicating organisms
+      const currentOrgs = agentsRef.current;
+      for (let i = 0; i < currentOrgs.length; i++) {
+        for (let j = i + 1; j < currentOrgs.length; j++) {
+          const a = currentOrgs[i];
+          const b = currentOrgs[j];
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (d <= 220 || a.speechBubble || b.speechBubble) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+
+            // Undulating acoustic wave
+            const midX = (a.x + b.x) / 2 + Math.sin(time * 0.008 + d * 0.05) * 14;
+            const midY = (a.y + b.y) / 2 + Math.cos(time * 0.008 + d * 0.05) * 14;
+            ctx.quadraticCurveTo(midX, midY, b.x, b.y);
+
+            const commIntensity = Math.max(0.15, (1 - d / 220) * 0.8);
+            ctx.strokeStyle = a.speechBubble || b.speechBubble ? `rgba(56, 189, 248, ${commIntensity + 0.3})` : `rgba(52, 211, 153, ${commIntensity})`;
+            ctx.lineWidth = a.speechBubble || b.speechBubble ? 2.5 : 1.5;
+            ctx.setLineDash([4, 4]);
+            ctx.stroke();
+
+            // Center Communion Node
+            ctx.beginPath();
+            ctx.arc((a.x + b.x) / 2, (a.y + b.y) / 2, 5, 0, Math.PI * 2);
+            ctx.fillStyle = a.speechBubble || b.speechBubble ? '#38bdf8' : '#34d399';
+            ctx.fill();
+            ctx.restore();
+          }
+        }
       }
-
-      // Sensory Vision Cone (FOV - Organic Olfactory & Visual Field)
-      ctx.save();
-      const startAngle = agent.heading - agent.fovAngle / 2;
-      const endAngle = agent.heading + agent.fovAngle / 2;
-
-      const coneGradient = ctx.createRadialGradient(
-        agent.x,
-        agent.y,
-        10,
-        agent.x,
-        agent.y,
-        agent.fovRadius
-      );
-      coneGradient.addColorStop(0, 'rgba(34, 197, 94, 0.22)');
-      coneGradient.addColorStop(0.65, 'rgba(16, 185, 129, 0.08)');
-      coneGradient.addColorStop(1, 'rgba(16, 185, 129, 0.0)');
-
-      ctx.beginPath();
-      ctx.moveTo(agent.x, agent.y);
-      ctx.arc(agent.x, agent.y, agent.fovRadius, startAngle, endAngle);
-      ctx.closePath();
-      ctx.fillStyle = coneGradient;
-      ctx.fill();
-
-      // Cone boundary arc line
-      ctx.strokeStyle = 'rgba(52, 211, 153, 0.35)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      // Organic radar sensor filament sweep
-      const sweepOffset = Math.sin(time * 0.003) * (agent.fovAngle / 2);
-      const sweepAngle = agent.heading + sweepOffset;
-      ctx.beginPath();
-      ctx.moveTo(agent.x, agent.y);
-      ctx.lineTo(
-        agent.x + Math.cos(sweepAngle) * agent.fovRadius,
-        agent.y + Math.sin(sweepAngle) * agent.fovRadius
-      );
-      ctx.strokeStyle = 'rgba(110, 231, 183, 0.6)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.restore();
 
       // Draw Placed World Entities
       currentEntities.forEach((entity) => {
         const isSelected = entity.id === selectedEntityId;
         const isDiscovered = discoveredEntityIdsRef.current.has(entity.id);
 
-        const dx = entity.x - agent.x;
-        const dy = entity.y - agent.y;
+        const dx = entity.x - primaryAgent.x;
+        const dy = entity.y - primaryAgent.y;
         const dist = Math.hypot(dx, dy);
         let angleToObj = Math.atan2(dy, dx);
-        let diff = angleToObj - agent.heading;
+        let diff = angleToObj - primaryAgent.heading;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        const inCone = dist <= agent.fovRadius && Math.abs(diff) <= agent.fovAngle / 2;
+        const inCone = dist <= primaryAgent.fovRadius && Math.abs(diff) <= primaryAgent.fovAngle / 2;
 
         ctx.save();
         ctx.translate(entity.x, entity.y);
@@ -1407,9 +1710,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         // Render Realistic Earthly Shapes
         if (entity.type === 'nutrient') {
           if (!entity.isConsumed) {
-            // Active Botanical Spore Pod / Berry Sprout
             const pulse = Math.sin(time * 0.007) * 3;
-            // Chlorophyll glow halo
             const nutGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, entity.radius + 9 + pulse);
             nutGrad.addColorStop(0, '#86efac');
             nutGrad.addColorStop(0.5, 'rgba(34, 197, 94, 0.6)');
@@ -1419,7 +1720,6 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             ctx.arc(0, 0, entity.radius + 9 + pulse, 0, Math.PI * 2);
             ctx.fill();
 
-            // Organic Botanical Core (Sprouting seed cluster)
             ctx.beginPath();
             ctx.arc(0, 0, entity.radius * 0.75, 0, Math.PI * 2);
             ctx.fillStyle = '#15803d';
@@ -1428,7 +1728,6 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             ctx.lineWidth = 1.5;
             ctx.stroke();
 
-            // Three sprouting green leaf petals
             for (let i = 0; i < 3; i++) {
               const leafAng = (i * Math.PI * 2) / 3 + Math.sin(time * 0.003) * 0.2;
               const lx = Math.cos(leafAng) * (entity.radius * 0.9);
@@ -1438,20 +1737,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               ctx.fillStyle = '#4ade80';
               ctx.fill();
             }
-
-            // Orbiting golden pollen spores
-            const sporeRot = time * 0.003;
-            for (let i = 0; i < 4; i++) {
-              const ang = sporeRot + (i * Math.PI * 2) / 4;
-              const sx = Math.cos(ang) * (entity.radius + 5);
-              const sy = Math.sin(ang) * (entity.radius + 5);
-              ctx.beginPath();
-              ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
-              ctx.fillStyle = '#fde047';
-              ctx.fill();
-            }
           } else {
-            // Dormant Fertile Soil Root Node with regrowth countdown
             ctx.beginPath();
             ctx.arc(0, 0, entity.radius * 0.75, 0, Math.PI * 2);
             ctx.strokeStyle = 'rgba(74, 222, 128, 0.3)';
@@ -1461,7 +1747,6 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             ctx.fillStyle = 'rgba(15, 23, 42, 0.6)';
             ctx.fill();
 
-            // Regrowth circular progress ring
             const maxRegrowth = 18;
             const curRegrowth = entity.regrowthTimer || 0;
             const progress = Math.max(0, Math.min(1, 1 - curRegrowth / maxRegrowth));
@@ -1471,14 +1756,12 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             ctx.lineWidth = 2;
             ctx.stroke();
 
-            // Regrowth countdown
             ctx.fillStyle = '#86efac';
             ctx.font = 'bold 9px monospace';
             ctx.textAlign = 'center';
             ctx.fillText(`${Math.ceil(curRegrowth)}s`, 0, 3);
           }
         } else if (entity.type === 'monolith') {
-          // Weathered Mossy Granite Boulder / Megalith
           ctx.beginPath();
           const sides = 7;
           for (let i = 0; i < sides; i++) {
@@ -1490,7 +1773,6 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             else ctx.lineTo(px, py);
           }
           ctx.closePath();
-          // Slate granite gradient
           const rockGrad = ctx.createLinearGradient(-entity.radius, -entity.radius, entity.radius, entity.radius);
           rockGrad.addColorStop(0, '#475569');
           rockGrad.addColorStop(0.7, '#1e293b');
@@ -1500,27 +1782,18 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           ctx.strokeStyle = '#94a3b8';
           ctx.lineWidth = 1.5;
           ctx.stroke();
-
-          // Moss patch on top edge
-          ctx.beginPath();
-          ctx.arc(0, -entity.radius * 0.45, entity.radius * 0.4, 0, Math.PI);
-          ctx.fillStyle = '#22c55e';
-          ctx.fill();
         } else if (entity.type === 'glyph') {
-          // Ancient Bedrock Petroglyph Stone Tablet
-          ctx.fillStyle = '#292524'; // Stone slate
+          ctx.fillStyle = '#292524';
           ctx.fillRect(-entity.radius * 0.8, -entity.radius * 0.8, entity.radius * 1.6, entity.radius * 1.6);
           ctx.strokeStyle = '#d97706';
           ctx.lineWidth = 1.5;
           ctx.strokeRect(-entity.radius * 0.8, -entity.radius * 0.8, entity.radius * 1.6, entity.radius * 1.6);
 
-          // Glowing inscribed golden runes
           ctx.fillStyle = '#f59e0b';
           ctx.font = 'bold 11px serif';
           ctx.textAlign = 'center';
           ctx.fillText('𝜙', 0, 4);
         } else if (entity.type === 'anomaly') {
-          // Volcanic Thermal Fissure / Magma Vent
           const spikes = 9;
           ctx.beginPath();
           for (let i = 0; i < spikes * 2; i++) {
@@ -1533,16 +1806,15 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           }
           ctx.closePath();
           const lavaGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, entity.radius);
-          lavaGrad.addColorStop(0, '#fef08a'); // yellow heat
-          lavaGrad.addColorStop(0.4, '#ea580c'); // orange magma
-          lavaGrad.addColorStop(1, '#7f1d1d'); // dark basalt crust
+          lavaGrad.addColorStop(0, '#fef08a');
+          lavaGrad.addColorStop(0.4, '#ea580c');
+          lavaGrad.addColorStop(1, '#7f1d1d');
           ctx.fillStyle = lavaGrad;
           ctx.fill();
           ctx.strokeStyle = '#f87171';
           ctx.lineWidth = 2;
           ctx.stroke();
         } else if (entity.type === 'beacon') {
-          // Sacred Freshwater Spring Oasis (Restorative Well)
           const ripple = (time * 0.003) % 1;
           for (let r = 0; r < 3; r++) {
             const ripR = (entity.radius * (r + ripple)) / 2;
@@ -1560,7 +1832,6 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           ctx.lineWidth = 2;
           ctx.stroke();
         } else {
-          // Earth Barrier / Timber Stratum
           ctx.fillStyle = '#44403c';
           ctx.fillRect(-entity.radius, -entity.radius * 0.5, entity.radius * 2, entity.radius);
           ctx.strokeStyle = '#78716c';
@@ -1575,224 +1846,215 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         ctx.fillText(entity.name, 0, entity.radius + 16);
 
         ctx.restore();
+      });
 
-        // Laser targeting beam from agent when in FOV
-        if (inCone) {
+      // F. Render ALL Organisms in Terrarium
+      agentsRef.current.forEach((agent) => {
+        const isPrimary = agent.id === primaryAgent.id;
+        const colorTheme = agent.colorTheme || '#10b981';
+
+        // 1. Sonar Echo Pulse
+        if (agent.isPinging && agent.sonarRadius > 0) {
+          const alpha = Math.max(0, 1 - agent.sonarRadius / 380);
           ctx.save();
           ctx.beginPath();
-          ctx.moveTo(agent.x, agent.y);
-          ctx.lineTo(entity.x, entity.y);
-          ctx.strokeStyle =
-            entity.type === 'nutrient'
-              ? 'rgba(34, 197, 94, 0.7)'
-              : entity.type === 'anomaly'
-              ? 'rgba(244, 63, 94, 0.7)'
-              : 'rgba(52, 211, 153, 0.6)';
-          ctx.lineWidth = 1;
-          ctx.setLineDash([3, 3]);
+          ctx.arc(agent.x, agent.y, agent.sonarRadius, 0, Math.PI * 2);
+          ctx.strokeStyle = `${colorTheme}${Math.round(alpha * 200).toString(16).padStart(2, '0')}`;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 2. Sensory Vision Cone (FOV)
+        ctx.save();
+        const startAngle = agent.heading - agent.fovAngle / 2;
+        const endAngle = agent.heading + agent.fovAngle / 2;
+
+        const coneGradient = ctx.createRadialGradient(
+          agent.x,
+          agent.y,
+          10,
+          agent.x,
+          agent.y,
+          agent.fovRadius
+        );
+        coneGradient.addColorStop(0, `${colorTheme}35`);
+        coneGradient.addColorStop(0.65, `${colorTheme}12`);
+        coneGradient.addColorStop(1, `${colorTheme}00`);
+
+        ctx.beginPath();
+        ctx.moveTo(agent.x, agent.y);
+        ctx.arc(agent.x, agent.y, agent.fovRadius, startAngle, endAngle);
+        ctx.closePath();
+        ctx.fillStyle = coneGradient;
+        ctx.fill();
+
+        ctx.strokeStyle = `${colorTheme}50`;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+
+        // 3. Pheromone Trail
+        agent.pheromones.forEach((ph) => {
+          if (ph.opacity > 0.05) {
+            ctx.beginPath();
+            ctx.arc(ph.x, ph.y, 2.5, 0, Math.PI * 2);
+            ctx.fillStyle = `${colorTheme}${Math.round(ph.opacity * 90).toString(16).padStart(2, '0')}`;
+            ctx.fill();
+          }
+        });
+
+        // 4. Trailing Body Segments
+        if (agent.bodySegments && agent.bodySegments.length > 0) {
+          ctx.save();
+          for (let i = agent.bodySegments.length - 1; i >= 0; i--) {
+            const seg = agent.bodySegments[i];
+            const segRatio = (agent.bodySegments.length - i) / agent.bodySegments.length;
+            const segRadius = 3 + segRatio * 6.5;
+
+            ctx.beginPath();
+            ctx.arc(seg.x, seg.y, segRadius, 0, Math.PI * 2);
+            const segGrad = ctx.createRadialGradient(seg.x, seg.y, 1, seg.x, seg.y, segRadius);
+            segGrad.addColorStop(0, '#ffffff');
+            segGrad.addColorStop(0.6, agent.health < 30 ? '#f43f5e' : colorTheme);
+            segGrad.addColorStop(1, '#064e3b');
+            ctx.fillStyle = segGrad;
+            ctx.fill();
+            ctx.strokeStyle = `${colorTheme}60`;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 5. Organism Head & Anatomy
+        ctx.save();
+        let drawX = agent.x;
+        let drawY = agent.y;
+        if (agent.health < 30 || agent.energy < 20) {
+          drawX += (Math.random() - 0.5) * 2.5;
+          drawY += (Math.random() - 0.5) * 2.5;
+        }
+        ctx.translate(drawX, drawY);
+
+        // Selection Ring
+        if (isPrimary) {
+          ctx.beginPath();
+          ctx.arc(0, 0, 24 + Math.sin(time * 0.005) * 3, 0, Math.PI * 2);
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Membrane Ring
+        const membraneBreath = Math.sin(time * 0.005) * 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 16 + membraneBreath, 0, Math.PI * 2);
+        let ringColor = colorTheme;
+        if (agent.health < 30) ringColor = '#f43f5e';
+        else if (agent.energy < 30) ringColor = '#f59e0b';
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Antennae
+        ctx.rotate(agent.heading);
+        const antennaLen = 16;
+        [-0.35, 0.35].forEach((angle) => {
+          const sway = Math.sin(time * 0.008 + angle) * 0.1;
+          const ax = Math.cos(angle + sway) * (14 + antennaLen);
+          const ay = Math.sin(angle + sway) * (14 + antennaLen);
+          ctx.beginPath();
+          ctx.moveTo(10, Math.sin(angle) * 6);
+          ctx.lineTo(ax, ay);
+          ctx.strokeStyle = ringColor;
+          ctx.lineWidth = 1.5;
           ctx.stroke();
 
-          // Distance badge
-          const midX = (agent.x + entity.x) / 2;
-          const midY = (agent.y + entity.y) / 2;
-          ctx.fillStyle = '#091510';
-          ctx.fillRect(midX - 28, midY - 9, 56, 18);
-          ctx.strokeStyle =
-            entity.type === 'nutrient'
-              ? 'rgba(34, 197, 94, 0.6)'
-              : 'rgba(52, 211, 153, 0.5)';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(midX - 28, midY - 9, 56, 18);
-          ctx.fillStyle = entity.type === 'nutrient' ? '#4ade80' : '#6ee7b7';
-          ctx.font = '9px monospace';
+          ctx.beginPath();
+          ctx.arc(ax, ay, 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+        });
+
+        // Rostrum
+        ctx.beginPath();
+        ctx.moveTo(18, 0);
+        ctx.lineTo(10, -5);
+        ctx.lineTo(12, 0);
+        ctx.lineTo(10, 5);
+        ctx.closePath();
+        ctx.fillStyle = ringColor;
+        ctx.fill();
+
+        // Nucleus
+        ctx.beginPath();
+        ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+        const agentGradient = ctx.createRadialGradient(0, 0, 2, 0, 0, 9.5);
+        agentGradient.addColorStop(0, '#ffffff');
+        agentGradient.addColorStop(0.5, colorTheme);
+        agentGradient.addColorStop(1, '#064e3b');
+        ctx.fillStyle = agentGradient;
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.restore();
+
+        // 6. Name and Vitals Label
+        ctx.fillStyle = isPrimary ? '#38bdf8' : '#a7f3d0';
+        ctx.font = 'bold 10px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          `${agent.name} [${agent.epoch}] · HP:${Math.round(agent.health)}% E:${Math.round(agent.energy)}%`,
+          agent.x,
+          agent.y + 32
+        );
+
+        // 7. Floating Speech Bubble (When speaking/communing)
+        if (agent.speechBubble) {
+          ctx.save();
+          const bubbleText = agent.speechBubble.text;
+          const maxChar = 42;
+          const displayText = bubbleText.length > maxChar ? bubbleText.slice(0, maxChar) + '...' : bubbleText;
+          ctx.font = '11px sans-serif';
+          const textWidth = ctx.measureText(displayText).width;
+          const boxW = Math.max(90, textWidth + 24);
+          const boxH = 28;
+          const boxX = agent.x - boxW / 2;
+          const boxY = agent.y - 56;
+
+          // Glassmorphic speech bubble background
+          ctx.fillStyle = 'rgba(7, 17, 12, 0.94)';
+          ctx.beginPath();
+          ctx.roundRect(boxX, boxY, boxW, boxH, 8);
+          ctx.fill();
+
+          ctx.strokeStyle = colorTheme;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          // Pointer beak down to organism head
+          ctx.beginPath();
+          ctx.moveTo(agent.x - 6, boxY + boxH);
+          ctx.lineTo(agent.x, boxY + boxH + 8);
+          ctx.lineTo(agent.x + 6, boxY + boxH);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(7, 17, 12, 0.94)';
+          ctx.fill();
+          ctx.strokeStyle = colorTheme;
+          ctx.stroke();
+
+          // Speech Text
+          ctx.fillStyle = '#f8fafc';
           ctx.textAlign = 'center';
-          ctx.fillText(`${Math.round(dist)}px`, midX, midY + 3);
+          ctx.fillText(`"${displayText}"`, agent.x, boxY + 18);
           ctx.restore();
         }
       });
-
-      // Draw Pheromone Stigmergy Trail (Natural scent markers on soil)
-      agent.pheromones.forEach((ph) => {
-        if (ph.opacity > 0.05) {
-          ctx.beginPath();
-          ctx.arc(ph.x, ph.y, 2.5, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(34, 197, 94, ${ph.opacity * 0.35})`;
-          ctx.fill();
-        }
-      });
-
-      // Olfactory Scent Filaments (Hunger Navigation toward Spores)
-      if (agent.energy < 60) {
-        currentEntities
-          .filter((e) => e.type === 'nutrient' && !e.isConsumed)
-          .forEach((nut) => {
-            const dist = Math.hypot(nut.x - agent.x, nut.y - agent.y);
-            if (dist < 420) {
-              ctx.save();
-              ctx.beginPath();
-              ctx.moveTo(nut.x, nut.y);
-              const wave = Math.sin(time * 0.005 + dist * 0.02) * 12;
-              const midX = (nut.x + agent.x) / 2 + wave;
-              const midY = (nut.y + agent.y) / 2 + wave;
-              ctx.quadraticCurveTo(midX, midY, agent.x, agent.y);
-              ctx.strokeStyle = `rgba(74, 222, 128, ${Math.max(0.08, (1 - dist / 420) * 0.45)})`;
-              ctx.lineWidth = 1.2;
-              ctx.setLineDash([4, 6]);
-              ctx.stroke();
-              ctx.restore();
-            }
-          });
-      }
-
-      // Draw Articulated Trailing Body Segments (Natural Organism Anatomy)
-      if (agent.bodySegments && agent.bodySegments.length > 0) {
-        ctx.save();
-        for (let i = agent.bodySegments.length - 1; i >= 0; i--) {
-          const seg = agent.bodySegments[i];
-          const segRatio = (agent.bodySegments.length - i) / agent.bodySegments.length;
-          const segRadius = 3 + segRatio * 6.5;
-
-          // Undulating body segment
-          ctx.beginPath();
-          ctx.arc(seg.x, seg.y, segRadius, 0, Math.PI * 2);
-          const segGrad = ctx.createRadialGradient(seg.x, seg.y, 1, seg.x, seg.y, segRadius);
-          segGrad.addColorStop(0, '#a7f3d0');
-          segGrad.addColorStop(0.6, agent.health < 30 ? '#f43f5e' : '#059669');
-          segGrad.addColorStop(1, '#064e3b');
-          ctx.fillStyle = segGrad;
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(167, 243, 208, 0.4)';
-          ctx.lineWidth = 1;
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      // Draw Organism Head
-      ctx.save();
-
-      // Starvation or critical trauma tremor
-      let drawX = agent.x;
-      let drawY = agent.y;
-      if (agent.health < 30 || agent.energy < 20) {
-        drawX += (Math.random() - 0.5) * 2.5;
-        drawY += (Math.random() - 0.5) * 2.5;
-      }
-      ctx.translate(drawX, drawY);
-
-      // Transcendent or Cartographer Evolutionary Aura
-      if (agent.epoch === 'TRANSCENDENT') {
-        const transPulse = 24 + Math.sin(time * 0.004) * 6;
-        ctx.beginPath();
-        ctx.arc(0, 0, transPulse, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(234, 179, 8, 0.6)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([4, 4]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      } else if (agent.epoch === 'CARTOGRAPHER') {
-        const cartoPulse = 22 + Math.sin(time * 0.003) * 3;
-        ctx.beginPath();
-        ctx.arc(0, 0, cartoPulse, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(168, 85, 247, 0.45)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-
-      // Stillness ripple ring when dormant or awakening
-      if (awakeningPhaseRef.current !== 'ACTIVE') {
-        const pulse = 18 + Math.sin(time * 0.005) * 4;
-        ctx.beginPath();
-        ctx.arc(0, 0, pulse, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(52, 211, 153, 0.4)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
-
-      // Living Membrane Outer Ring (Color adapts to health, hunger, epoch)
-      const membraneBreath = Math.sin(time * 0.005) * 1.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, 16 + membraneBreath, 0, Math.PI * 2);
-      let ringColor = 'rgba(52, 211, 153, 0.85)';
-      if (agent.health < 30) {
-        ringColor = 'rgba(244, 63, 94, 0.85)';
-      } else if (agent.energy < 30) {
-        ringColor = 'rgba(245, 158, 11, 0.85)';
-      } else if (agent.epoch === 'TRANSCENDENT') {
-        ringColor = 'rgba(234, 179, 8, 0.9)';
-      }
-      ctx.strokeStyle = ringColor;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Sensory Eyespot Antennae (Protruding forward in heading direction)
-      ctx.rotate(agent.heading);
-      const antennaLen = 16;
-      [-0.35, 0.35].forEach((angle) => {
-        const sway = Math.sin(time * 0.008 + angle) * 0.1;
-        const ax = Math.cos(angle + sway) * (14 + antennaLen);
-        const ay = Math.sin(angle + sway) * (14 + antennaLen);
-        ctx.beginPath();
-        ctx.moveTo(10, Math.sin(angle) * 6);
-        ctx.lineTo(ax, ay);
-        ctx.strokeStyle = ringColor;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        // Glowing sensory tip
-        ctx.beginPath();
-        ctx.arc(ax, ay, 2.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#6ee7b7';
-        ctx.fill();
-      });
-
-      // Directional Heading Rostrum
-      ctx.beginPath();
-      ctx.moveTo(18, 0);
-      ctx.lineTo(10, -5);
-      ctx.lineTo(12, 0);
-      ctx.lineTo(10, 5);
-      ctx.closePath();
-      ctx.fillStyle = ringColor;
-      ctx.fill();
-
-      // Inner Biomorphic Core Nucleus
-      ctx.beginPath();
-      ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
-      const agentGradient = ctx.createRadialGradient(0, 0, 2, 0, 0, 9.5);
-      agentGradient.addColorStop(0, '#ffffff');
-      if (agent.health < 30) {
-        agentGradient.addColorStop(0.5, '#f43f5e');
-        agentGradient.addColorStop(1, '#881337');
-      } else if (agent.energy < 30) {
-        agentGradient.addColorStop(0.5, '#f59e0b');
-        agentGradient.addColorStop(1, '#78350f');
-      } else if (agent.epoch === 'TRANSCENDENT') {
-        agentGradient.addColorStop(0.5, '#fbbf24');
-        agentGradient.addColorStop(1, '#581c87');
-      } else {
-        agentGradient.addColorStop(0.5, awakeningPhaseRef.current === 'ACTIVE' ? '#10b981' : '#059669');
-        agentGradient.addColorStop(1, '#064e3b');
-      }
-      ctx.fillStyle = agentGradient;
-      ctx.fill();
-
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      ctx.restore();
-
-      // Label below Organism with Epoch and Vitality summary
-      ctx.fillStyle = '#a7f3d0';
-      ctx.font = 'bold 10px monospace';
-      ctx.textAlign = 'center';
-      const agentName = session?.agentConfig?.agentA?.name ? session.agentConfig.agentA.name : 'Proto-Organism';
-      ctx.fillText(
-        `${agentName} [${agent.epoch}] · HP:${Math.round(agent.health)}% E:${Math.round(agent.energy)}%`,
-        agent.x,
-        agent.y + 32
-      );
 
       // Render Floating Canvas Particles & Damage/Gain Popups
       particlesRef.current = particlesRef.current.filter((p) => {
@@ -1825,7 +2087,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
     animationFrameId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(animationFrameId);
-  }, [isRunning, speed, controlMode, selectedEntityId, session, igniteAwakeningUrge]);
+  }, [isRunning, speed, controlMode, selectedEntityId, session, igniteAwakeningUrge, selectedAgentId, triggerInterOrganismCommunion]);
 
   // Handle canvas click to spawn or select
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1837,7 +2099,16 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     const clickX = (e.clientX - rect.left) * scaleX;
     const clickY = (e.clientY - rect.top) * scaleY;
 
-    // Check if clicked on an existing entity
+    // 1. Check if clicked on an organism
+    const clickedOrg = agentsRef.current.find((org) => Math.hypot(org.x - clickX, org.y - clickY) <= 24);
+    if (clickedOrg) {
+      setSelectedAgentId(clickedOrg.id);
+      setSelectedEntityId(null);
+      setInnerMonologue(`[Focus shifted to ${clickedOrg.name}] Epoch: ${clickedOrg.epoch}, Energy: ${Math.round(clickedOrg.energy)}%, Intent: ${clickedOrg.motorIntent}.`);
+      return;
+    }
+
+    // 2. Check if clicked on an existing entity
     const clickedEntity = entities.find((ent) => Math.hypot(ent.x - clickX, ent.y - clickY) <= ent.radius + 8);
 
     if (clickedEntity) {
@@ -1853,11 +2124,11 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     if (selectedTool === 'inspect') {
       setSelectedEntityId(null);
       if (controlMode === 'manual') {
-        const agent = agentRef.current;
+        const primary = agentsRef.current.find((a) => a.id === selectedAgentId) || agentsRef.current[0];
         if (awakeningPhaseRef.current !== 'ACTIVE') igniteAwakeningUrge();
-        agent.targetHeading = Math.atan2(clickY - agent.y, clickX - agent.x);
-        agent.vx = Math.cos(agent.targetHeading) * 2.8;
-        agent.vy = Math.sin(agent.targetHeading) * 2.8;
+        primary.targetHeading = Math.atan2(clickY - primary.y, clickX - primary.x);
+        primary.vx = Math.cos(primary.targetHeading) * 2.8;
+        primary.vy = Math.sin(primary.targetHeading) * 2.8;
       }
       return;
     }
@@ -2154,7 +2425,153 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         </div>
       </div>
 
-      {/* Top Tactical Control Bar */}
+      {/* Multi-Organism Terrarium Control Sub-Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[#0c1811]/95 border border-emerald-800/40 backdrop-blur-xl shadow-lg">
+        {/* Left: Organism Selector Pills */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#07110c] border border-emerald-950 text-xs font-bold text-emerald-300">
+            <Users className="w-4 h-4 text-emerald-400" />
+            <span>Colony ({agentsRef.current.length}):</span>
+          </div>
+
+          {agentsRef.current.map((org) => {
+            const isSelected = org.id === selectedAgentId;
+            return (
+              <button
+                key={org.id}
+                onClick={() => {
+                  setSelectedAgentId(org.id);
+                  setInnerMonologue(`[Focus shifted to ${org.name}] Vitality: ${Math.round(org.health)}% HP, ${Math.round(org.energy)}% Energy, Epoch: ${org.epoch}.`);
+                }}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium border transition-all ${
+                  isSelected
+                    ? 'bg-emerald-950/90 text-white shadow-md border-emerald-400 scale-[1.02]'
+                    : 'bg-[#07110c]/80 text-stone-300 border-emerald-900/40 hover:border-emerald-700/60'
+                }`}
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full ring-1 ring-white/30"
+                  style={{ backgroundColor: org.colorTheme }}
+                />
+                <span className="font-semibold">{org.name}</span>
+                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-black/40 text-emerald-300 border border-emerald-900/50">
+                  {org.epoch.slice(0, 5)}
+                </span>
+                <span className="text-[10px] font-mono text-emerald-400/80">
+                  {Math.round(org.energy)}% E
+                </span>
+                {org.speechBubble && (
+                  <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" title="Communicating" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Right: Actions (Introduce Organism & Force Communion) */}
+        <div className="flex items-center gap-2 relative">
+          <button
+            onClick={forceCommunionBetweenClosest}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-600/20 to-teal-600/20 hover:from-cyan-600/30 hover:to-teal-600/30 text-cyan-200 border border-cyan-500/40 text-xs font-semibold shadow-sm transition-all hover:scale-[1.02]"
+            title="Trigger inter-organism communication between the two closest organisms based on mutual context"
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Force Communion</span>
+          </button>
+
+          <button
+            onClick={() => setIsSpawnMenuOpen(!isSpawnMenuOpen)}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all hover:scale-[1.02]"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>+ Introduce Organism</span>
+          </button>
+
+          {/* Introduce Organism Dropdown Popover */}
+          {isSpawnMenuOpen && (
+            <div className="absolute right-0 top-11 z-50 w-72 p-3 rounded-2xl bg-[#091510] border border-emerald-700/60 shadow-2xl backdrop-blur-2xl flex flex-col gap-2.5">
+              <div className="flex items-center justify-between border-b border-emerald-900 pb-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-100 flex items-center gap-1.5">
+                  <Sprout className="w-4 h-4 text-emerald-400" />
+                  Hatch Organism
+                </span>
+                <button
+                  onClick={() => setIsSpawnMenuOpen(false)}
+                  className="text-stone-400 hover:text-white text-xs px-1"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Quick Preset Organisms */}
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[10px] uppercase font-bold text-emerald-500/80">Quick Presets:</span>
+                <button
+                  onClick={() => introduceOrganism('Observer-Gamma', 'Forager Scout', '#f59e0b')}
+                  className="flex items-center justify-between p-2 rounded-xl bg-[#06100a] border border-amber-900/40 hover:border-amber-500/60 text-xs text-amber-200 transition-all text-left"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                    <span className="font-semibold">Observer-Gamma</span>
+                  </div>
+                  <span className="text-[10px] text-amber-400/80">Forager Scout</span>
+                </button>
+
+                <button
+                  onClick={() => introduceOrganism('Observer-Delta', 'Cartographer', '#a855f7')}
+                  className="flex items-center justify-between p-2 rounded-xl bg-[#06100a] border border-purple-900/40 hover:border-purple-500/60 text-xs text-purple-200 transition-all text-left"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-purple-500" />
+                    <span className="font-semibold">Observer-Delta</span>
+                  </div>
+                  <span className="text-[10px] text-purple-400/80">Cartographer</span>
+                </button>
+
+                <button
+                  onClick={() => introduceOrganism('Observer-Epsilon', 'Sentinel Oasis', '#06b6d4')}
+                  className="flex items-center justify-between p-2 rounded-xl bg-[#06100a] border border-cyan-900/40 hover:border-cyan-500/60 text-xs text-cyan-200 transition-all text-left"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-cyan-500" />
+                    <span className="font-semibold">Observer-Epsilon</span>
+                  </div>
+                  <span className="text-[10px] text-cyan-400/80">Sentinel Oasis</span>
+                </button>
+              </div>
+
+              {/* Custom Organism Hatch Form */}
+              <div className="pt-2 border-t border-emerald-950 flex flex-col gap-2">
+                <span className="text-[10px] uppercase font-bold text-emerald-500/80">Custom Specimen:</span>
+                <input
+                  type="text"
+                  placeholder="Organism Designation..."
+                  value={customSpawnName}
+                  onChange={(e) => setCustomSpawnName(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#040a07] border border-emerald-900 text-xs text-emerald-100 placeholder-emerald-700 focus:outline-none focus:border-emerald-500"
+                />
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-emerald-400/80">Hue:</span>
+                  <input
+                    type="color"
+                    value={customSpawnColor}
+                    onChange={(e) => setCustomSpawnColor(e.target.value)}
+                    className="w-8 h-7 rounded border border-emerald-800 bg-transparent cursor-pointer"
+                  />
+                  <button
+                    onClick={() => introduceOrganism(customSpawnName || 'Observer-Zeta', customSpawnSpecies || 'Terrarium Inhabitant', customSpawnColor)}
+                    className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition-all"
+                  >
+                    Hatch Specimen
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Tactical Playback & Tool Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0c1811]/95 border border-emerald-800/40 backdrop-blur-xl shadow-lg">
         {/* Left: Playback & Mode Controls */}
         <div className="flex items-center gap-2">
@@ -2289,6 +2706,9 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               <Compass className="w-4 h-4 text-emerald-400 animate-spin-slow" />
               <div className="flex items-center gap-3 text-xs font-mono">
                 <span className="text-emerald-500/80">
+                  FOCUS: <strong className="text-emerald-100">{agentsRef.current.find(a => a.id === selectedAgentId)?.name || 'Observer-Alpha'}</strong>
+                </span>
+                <span className="text-emerald-500/80">
                   POS: <strong className="text-emerald-100">({agentTelemetry.x}, {agentTelemetry.y})</strong>
                 </span>
                 <span className="text-emerald-500/80">
@@ -2338,223 +2758,373 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               />
               <span>
                 {awakeningPhase !== 'ACTIVE'
-                  ? 'Organism rests in fertile soil. Watch epistemic hunger build or click "Ignite Vital Urge".'
+                  ? 'Organism colony rests in fertile soil. Epistemic hunger building.'
                   : controlMode === 'auto'
-                  ? 'Organism foraging actively: uncataloged botanical spores and megaliths recorded into memory.'
-                  : 'Manual guiding active: Use [W,A,S,D] or Arrow keys to steer organism.'}
+                  ? 'Colony foraging & exploring in parallel: proximity encounters generate recorded dialogues.'
+                  : `Manual guiding active for focused organism. Use [W,A,S,D] to navigate.`}
               </span>
             </div>
             <div className="text-[11px] font-mono text-emerald-400/80">
-              Discovered: <strong className="text-emerald-300">{discoveredEntityIds.length}</strong> / {entities.length} Biome Entities
+              Discovered: <strong className="text-emerald-300">{discoveredEntityIds.length}</strong> / {entities.length} Biome Entities · Transmissions: <strong className="text-cyan-300">{dialogueLog.length}</strong>
             </div>
           </div>
         </div>
 
-        {/* Right Column: Sensory Telemetry, Metacognition, & Discovered Axioms */}
+        {/* Right Column: 3-Tab Panel (Telemetry & Perception / Transmissions Log / Discovered Axioms) */}
         <div className="lg:col-span-4 flex flex-col gap-4 min-h-[640px]">
-          {/* 1. Internal Awakening & Biological Vitals Card */}
-          <div className="rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-3">
-            <div className="flex items-center justify-between border-b border-emerald-800/40 pb-2.5">
-              <div className="flex items-center gap-2">
-                <Activity className="w-4 h-4 text-emerald-400" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-100">
-                  Organism Telemetry
-                </h3>
-              </div>
-              <span className="text-[11px] text-emerald-300 font-mono font-semibold px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30">
-                {agentTelemetry.intent}
-              </span>
-            </div>
+          {/* Tab Navigation Switcher */}
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0c1811]/90 border border-emerald-800/40 backdrop-blur-xl">
+            <button
+              onClick={() => setActiveTabRight('telemetry')}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+                activeTabRight === 'telemetry'
+                  ? 'bg-emerald-600 text-white shadow-md'
+                  : 'text-emerald-400/70 hover:text-white'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>Vitals</span>
+            </button>
 
-            <div className="space-y-2.5 text-xs">
-              {/* Metabolic Hunger & Food Counter */}
-              <div>
-                <div className="flex justify-between text-[11px] mb-1">
-                  <span className="flex items-center gap-1.5 text-emerald-400/80">
-                    <Leaf className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Metabolic Energy</span>
-                  </span>
-                  <span className="font-mono text-emerald-300 font-semibold">
-                    {Math.round(agentTelemetry.energy)}%
-                  </span>
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
-                  <div
-                    className={`h-full transition-all duration-300 ${
-                      agentTelemetry.energy < 25 ? 'bg-amber-500' : 'bg-emerald-500'
-                    }`}
-                    style={{ width: `${Math.max(0, Math.min(100, agentTelemetry.energy))}%` }}
-                  />
-                </div>
-              </div>
+            <button
+              onClick={() => setActiveTabRight('transmissions')}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+                activeTabRight === 'transmissions'
+                  ? 'bg-cyan-600 text-white shadow-md'
+                  : 'text-cyan-400/70 hover:text-white'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Transmissions ({dialogueLog.length})</span>
+            </button>
 
-              {/* Membrane Health */}
-              <div>
-                <div className="flex justify-between text-[11px] mb-1">
-                  <span className="flex items-center gap-1.5 text-emerald-400/80">
-                    <Heart className="w-3.5 h-3.5 text-rose-400" />
-                    <span>Membrane Health</span>
-                  </span>
-                  <span className="font-mono text-rose-300 font-semibold">
-                    {Math.round(agentTelemetry.health)}%
-                  </span>
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
-                  <div
-                    className="h-full bg-gradient-to-r from-rose-500 to-pink-500 transition-all duration-300"
-                    style={{ width: `${Math.max(0, Math.min(100, agentTelemetry.health))}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Epistemic Curiosity / Hunger Bar */}
-              <div>
-                <div className="flex justify-between text-[11px] mb-1">
-                  <span className="text-emerald-400/80">Epistemic Curiosity / Drive</span>
-                  <span className="font-mono text-cyan-300 font-semibold">
-                    {Math.round(agentTelemetry.curiosity * 100)}%
-                  </span>
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
-                  <div
-                    className="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all duration-300"
-                    style={{ width: `${Math.round(agentTelemetry.curiosity * 100)}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Substrate Stability Bar */}
-              <div>
-                <div className="flex justify-between text-[11px] mb-1">
-                  <span className="text-emerald-400/80">Substrate Coherence</span>
-                  <span className="font-mono text-teal-300 font-semibold">
-                    {Math.round(agentTelemetry.stability * 100)}%
-                  </span>
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
-                  <div
-                    className="h-full bg-gradient-to-r from-teal-500 to-emerald-400 transition-all duration-300"
-                    style={{ width: `${Math.round(agentTelemetry.stability * 100)}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Decoherence Fear Bar */}
-              <div>
-                <div className="flex justify-between text-[11px] mb-1">
-                  <span className="text-emerald-400/80">Decoherence Alarm (Fear)</span>
-                  <span className="font-mono text-amber-300 font-semibold">
-                    {Math.round(agentTelemetry.fear * 100)}%
-                  </span>
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
-                  <div
-                    className="h-full bg-gradient-to-r from-amber-500 to-rose-500 transition-all duration-300"
-                    style={{ width: `${Math.round(agentTelemetry.fear * 100)}%` }}
-                  />
-                </div>
-              </div>
-            </div>
+            <button
+              onClick={() => setActiveTabRight('axioms')}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+                activeTabRight === 'axioms'
+                  ? 'bg-amber-600 text-white shadow-md'
+                  : 'text-amber-400/70 hover:text-white'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Axioms ({axioms.length})</span>
+            </button>
           </div>
 
-          {/* 2. Sensory Radar Feed */}
-          <div className="rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-2.5 flex-1 max-h-[220px] overflow-hidden">
-            <div className="flex items-center justify-between border-b border-emerald-800/40 pb-2">
-              <div className="flex items-center gap-2">
-                <Radio className="w-4 h-4 text-emerald-400" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-100">
-                  Sensory Visual Cone ({perceivedEntities.length})
-                </h3>
-              </div>
-              <span className="text-[10px] text-emerald-400/70 font-mono">
-                Cataloged: {discoveredEntityIds.length} / {entities.length}
-              </span>
-            </div>
-
-            <div className="overflow-y-auto space-y-2 pr-1 custom-scrollbar flex-1">
-              {perceivedEntities.length === 0 ? (
-                <div className="p-3 rounded-xl bg-[#06100a]/70 border border-emerald-900/40 text-emerald-500/80 text-xs italic text-center">
-                  Biosphere tranquil. No entities intersect sensory visual cone.
+          {/* TAB 1: VITALS & PERCEPTION */}
+          {activeTabRight === 'telemetry' && (
+            <>
+              {/* Internal Awakening & Biological Vitals Card */}
+              <div className="rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-3">
+                <div className="flex items-center justify-between border-b border-emerald-800/40 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-emerald-400" />
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-100">
+                      {agentsRef.current.find(a => a.id === selectedAgentId)?.name || 'Organism'} Vitals
+                    </h3>
+                  </div>
+                  <span className="text-[11px] text-emerald-300 font-mono font-semibold px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30">
+                    {agentTelemetry.intent}
+                  </span>
                 </div>
-              ) : (
-                perceivedEntities.map(({ entity, distance, bearingDeg, isNewlyDiscovered }) => (
-                  <div
-                    key={entity.id}
-                    onClick={() => setSelectedEntityId(entity.id)}
-                    className={`p-2.5 rounded-xl border text-xs cursor-pointer transition-all ${
-                      entity.id === selectedEntityId
-                        ? 'bg-emerald-950/80 border-emerald-500/80 shadow-md'
-                        : 'bg-[#06100a]/70 border-emerald-900/40 hover:border-emerald-700/60'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-emerald-100">{entity.name}</span>
-                        {isNewlyDiscovered && (
-                          <span className="px-1 py-0.2 rounded text-[9px] bg-emerald-500/30 text-emerald-300 font-bold border border-emerald-500/40">
-                            NEW
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold"
-                        style={{ color: entity.color, backgroundColor: `${entity.color}20` }}
-                      >
-                        {entity.type.toUpperCase()}
+
+                <div className="space-y-2.5 text-xs">
+                  {/* Metabolic Hunger */}
+                  <div>
+                    <div className="flex justify-between text-[11px] mb-1">
+                      <span className="flex items-center gap-1.5 text-emerald-400/80">
+                        <Leaf className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Metabolic Energy</span>
+                      </span>
+                      <span className="font-mono text-emerald-300 font-semibold">
+                        {Math.round(agentTelemetry.energy)}%
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-[11px] text-emerald-400/70 font-mono">
-                      <span>Dist: {Math.round(distance)}px</span>
-                      <span>Bearing: {bearingDeg > 0 ? `+${bearingDeg}` : bearingDeg}°</span>
+                    <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          agentTelemetry.energy < 25 ? 'bg-amber-500' : 'bg-emerald-500'
+                        }`}
+                        style={{ width: `${Math.max(0, Math.min(100, agentTelemetry.energy))}%` }}
+                      />
                     </div>
-                    {entity.inscription && (
-                      <div className="mt-1 pt-1 border-t border-emerald-900/50 text-[11px] text-emerald-300">
-                        <FormattedMessage content={entity.inscription} />
-                      </div>
-                    )}
                   </div>
-                ))
-              )}
-            </div>
-          </div>
 
-          {/* 3. Stream of Consciousness & Discovered Axioms */}
-          <div className="rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-3 flex-1">
-            <div className="flex items-center justify-between border-b border-emerald-800/40 pb-2.5">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-emerald-400" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-100">
-                  Organism Consciousness Stream
-                </h3>
+                  {/* Membrane Health */}
+                  <div>
+                    <div className="flex justify-between text-[11px] mb-1">
+                      <span className="flex items-center gap-1.5 text-emerald-400/80">
+                        <Heart className="w-3.5 h-3.5 text-rose-400" />
+                        <span>Membrane Health</span>
+                      </span>
+                      <span className="font-mono text-rose-300 font-semibold">
+                        {Math.round(agentTelemetry.health)}%
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
+                      <div
+                        className="h-full bg-gradient-to-r from-rose-500 to-pink-500 transition-all duration-300"
+                        style={{ width: `${Math.max(0, Math.min(100, agentTelemetry.health))}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Epistemic Curiosity */}
+                  <div>
+                    <div className="flex justify-between text-[11px] mb-1">
+                      <span className="text-emerald-400/80">Epistemic Curiosity / Drive</span>
+                      <span className="font-mono text-cyan-300 font-semibold">
+                        {Math.round(agentTelemetry.curiosity * 100)}%
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
+                      <div
+                        className="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all duration-300"
+                        style={{ width: `${Math.round(agentTelemetry.curiosity * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Substrate Stability */}
+                  <div>
+                    <div className="flex justify-between text-[11px] mb-1">
+                      <span className="text-emerald-400/80">Substrate Coherence</span>
+                      <span className="font-mono text-teal-300 font-semibold">
+                        {Math.round(agentTelemetry.stability * 100)}%
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
+                      <div
+                        className="h-full bg-gradient-to-r from-teal-500 to-emerald-400 transition-all duration-300"
+                        style={{ width: `${Math.round(agentTelemetry.stability * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
-              <button
-                onClick={triggerReflection}
-                disabled={isReflecting}
-                className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-semibold shadow-md shadow-emerald-500/20 transition-all disabled:opacity-50"
-              >
-                {isReflecting ? (
-                  <span className="animate-spin">⏳</span>
+
+              {/* Sensory Visual Cone Feed */}
+              <div className="rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-2.5 flex-1 max-h-[220px] overflow-hidden">
+                <div className="flex items-center justify-between border-b border-emerald-800/40 pb-2">
+                  <div className="flex items-center gap-2">
+                    <Radio className="w-4 h-4 text-emerald-400" />
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-100">
+                      Sensory Radar Cone ({perceivedEntities.length})
+                    </h3>
+                  </div>
+                  <span className="text-[10px] text-emerald-400/70 font-mono">
+                    FOV: 260px
+                  </span>
+                </div>
+
+                <div className="overflow-y-auto space-y-2 pr-1 custom-scrollbar flex-1">
+                  {perceivedEntities.length === 0 ? (
+                    <div className="p-3 rounded-xl bg-[#06100a]/70 border border-emerald-900/40 text-emerald-500/80 text-xs italic text-center">
+                      Biosphere tranquil. No entities intersect sensory visual cone.
+                    </div>
+                  ) : (
+                    perceivedEntities.map(({ entity, distance, bearingDeg, isNewlyDiscovered }) => (
+                      <div
+                        key={entity.id}
+                        onClick={() => setSelectedEntityId(entity.id)}
+                        className={`p-2.5 rounded-xl border text-xs cursor-pointer transition-all ${
+                          entity.id === selectedEntityId
+                            ? 'bg-emerald-950/80 border-emerald-500/80 shadow-md'
+                            : 'bg-[#06100a]/70 border-emerald-900/40 hover:border-emerald-700/60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-emerald-100">{entity.name}</span>
+                            {isNewlyDiscovered && (
+                              <span className="px-1 py-0.2 rounded text-[9px] bg-emerald-500/30 text-emerald-300 font-bold border border-emerald-500/40">
+                                NEW
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold"
+                            style={{ color: entity.color, backgroundColor: `${entity.color}20` }}
+                          >
+                            {entity.type.toUpperCase()}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-emerald-400/70 font-mono">
+                          <span>Dist: {Math.round(distance)}px</span>
+                          <span>Bearing: {bearingDeg > 0 ? `+${bearingDeg}` : bearingDeg}°</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Consciousness Stream Quote */}
+              <div className="rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-emerald-400" />
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-100">
+                      Consciousness Reflection
+                    </h3>
+                  </div>
+                  <button
+                    onClick={triggerReflection}
+                    disabled={isReflecting}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-300 border border-emerald-500/40 text-xs font-medium"
+                  >
+                    {isReflecting ? '...' : 'Reflect'}
+                  </button>
+                </div>
+                <div className="p-3 rounded-xl bg-[#06100a]/85 border border-emerald-800/60 text-xs text-emerald-100 italic leading-relaxed border-l-2 border-l-emerald-400">
+                  <FormattedMessage content={`"${innerMonologue}"`} />
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* TAB 2: INTER-ORGANISM RECORDED TRANSMISSIONS LOG */}
+          {activeTabRight === 'transmissions' && (
+            <div className="rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-3 flex-1 overflow-hidden">
+              <div className="flex items-center justify-between border-b border-emerald-800/40 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <MessageSquare className="w-4 h-4 text-cyan-400" />
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-100">
+                      Recorded Transmissions ({dialogueLog.length})
+                    </h3>
+                    <p className="text-[10px] text-emerald-500/80">
+                      Context-driven inter-agent dialogues & knowledge transfers
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={exportDialogueTranscript}
+                    disabled={dialogueLog.length === 0}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 text-[11px] font-semibold transition-all disabled:opacity-40"
+                    title="Export all recorded dialogue encounters as markdown file"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Dialogue Transcript Stream */}
+              <div className="overflow-y-auto space-y-3 pr-1 custom-scrollbar flex-1 max-h-[500px]">
+                {dialogueLog.length === 0 ? (
+                  <div className="p-5 rounded-xl bg-[#06100a]/70 border border-emerald-900/40 text-center flex flex-col items-center gap-2">
+                    <MessageSquare className="w-8 h-8 text-emerald-800/60" />
+                    <p className="text-xs text-emerald-400/80 font-medium">
+                      No inter-organism transmissions recorded yet.
+                    </p>
+                    <p className="text-[11px] text-emerald-600/80 max-w-xs">
+                      When two organisms cross paths within 180px, they exchange telemetry context, communicate via speech bubbles, and share newly formulated axioms.
+                    </p>
+                    <button
+                      onClick={forceCommunionBetweenClosest}
+                      className="mt-2 px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 text-xs font-semibold"
+                    >
+                      Trigger Immediate Communion
+                    </button>
+                  </div>
                 ) : (
-                  <Sparkles className="w-3.5 h-3.5" />
+                  dialogueLog.map((diag) => (
+                    <div
+                      key={diag.id}
+                      className="p-3 rounded-xl bg-[#06100a]/90 border border-cyan-950/70 hover:border-cyan-800/60 transition-all flex flex-col gap-2 shadow-sm"
+                    >
+                      {/* Encounter Meta Header */}
+                      <div className="flex items-center justify-between text-[10px] font-mono text-emerald-500/80 border-b border-emerald-950/60 pb-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-cyan-300">
+                            {diag.speaker.name} ⟷ {diag.listener.name}
+                          </span>
+                          <span className="text-emerald-600">
+                            @ ({diag.coordinates.x}, {diag.coordinates.y}) · Synergy: {Math.round(diag.synergyScore * 100)}%
+                          </span>
+                        </div>
+                        <span className="text-emerald-400/70">{diag.timestamp}</span>
+                      </div>
+
+                      {/* Utterance 1 (Speaker) */}
+                      <div className="flex items-start gap-2 text-xs">
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0"
+                          style={{
+                            backgroundColor: `${diag.speaker.colorTheme}20`,
+                            color: diag.speaker.colorTheme,
+                            borderColor: `${diag.speaker.colorTheme}40`,
+                          }}
+                        >
+                          {diag.speaker.name}
+                        </span>
+                        <p className="text-emerald-100 italic">
+                          "{diag.speakerMessage}"
+                        </p>
+                      </div>
+
+                      {/* Utterance 2 (Response) */}
+                      <div className="flex items-start gap-2 text-xs pl-4 border-l-2 border-cyan-800/40">
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0"
+                          style={{
+                            backgroundColor: `${diag.listener.colorTheme}20`,
+                            color: diag.listener.colorTheme,
+                            borderColor: `${diag.listener.colorTheme}40`,
+                          }}
+                        >
+                          {diag.listener.name}
+                        </span>
+                        <p className="text-cyan-100 italic">
+                          "{diag.listenerResponse}"
+                        </p>
+                      </div>
+
+                      {/* Shared Insight */}
+                      {diag.sharedInsight && (
+                        <div className="px-2 py-1 rounded bg-[#040c08] text-[10px] text-cyan-300 font-mono border border-cyan-950">
+                          Insight: {diag.sharedInsight}
+                        </div>
+                      )}
+
+                      {/* Transferred Axioms Badge if applicable */}
+                      {diag.transferredAxioms && diag.transferredAxioms.length > 0 && (
+                        <div className="p-2 rounded-lg bg-emerald-950/40 border border-emerald-800/40 text-[11px] text-emerald-300 flex flex-col gap-1">
+                          <span className="flex items-center gap-1.5 font-bold text-emerald-400">
+                            <Share2 className="w-3.5 h-3.5" />
+                            Transferred Axioms:
+                          </span>
+                          {diag.transferredAxioms.map((ax, idx) => (
+                            <div key={idx} className="pl-5 italic">
+                              <FormattedMessage content={ax} />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))
                 )}
-                <span>{isReflecting ? 'Reflecting...' : 'Deep Reflect'}</span>
-              </button>
+              </div>
             </div>
+          )}
 
-            {/* Latest Monologue Quote */}
-            <div className="p-3 rounded-xl bg-[#06100a]/85 border border-emerald-800/60 text-xs text-emerald-100 italic leading-relaxed border-l-2 border-l-emerald-400">
-              <FormattedMessage content={`"${innerMonologue}"`} />
-            </div>
-
-            {/* Formulated Spatial Axioms */}
-            <div className="flex flex-col gap-2 flex-1">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400/80">
-                  Discovered Terrarium Axioms ({axioms.length})
-                </span>
+          {/* TAB 3: DISCOVERED AXIOMS */}
+          {activeTabRight === 'axioms' && (
+            <div className="rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-3 flex-1 overflow-hidden">
+              <div className="flex items-center justify-between border-b border-emerald-800/40 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-amber-400" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-amber-100">
+                    Terrarium Axioms ({axioms.length})
+                  </h3>
+                </div>
                 <span className="text-[10px] text-emerald-400 font-mono">Organic Recording Active</span>
               </div>
-              <div className="overflow-y-auto space-y-2 pr-1 custom-scrollbar max-h-[170px]">
+
+              <div className="overflow-y-auto space-y-2 pr-1 custom-scrollbar flex-1 max-h-[500px]">
                 {axioms.map((ax) => (
                   <div
                     key={ax.id}
@@ -2577,7 +3147,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
                 ))}
               </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

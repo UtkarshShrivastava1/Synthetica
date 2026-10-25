@@ -687,3 +687,143 @@ Do not wrap in markdown or backticks. Return raw JSON.
         "recommended_action": action
     }
 
+
+async def spatial_interact(
+    speaker: Dict[str, Any],
+    listener: Dict[str, Any],
+    distance: float,
+    shared_entities: List[str],
+    recent_dialogue: List[Dict[str, str]]
+) -> Dict[str, Any]:
+    """Generate authentic, grounded inter-organism communication and mutual knowledge transfer."""
+    global client
+
+    s_name = speaker.get("name", "Speaker-Organism")
+    s_pos = speaker.get("position", {"x": 0.0, "y": 0.0})
+    s_energy = speaker.get("energy", 80.0)
+    s_health = speaker.get("health", 100.0)
+    s_sapience = speaker.get("sapience", 10.0)
+    s_axioms = speaker.get("known_axioms", [])
+    s_entities = speaker.get("discovered_entities", [])
+    s_intent = speaker.get("intent", "FORAGING")
+    s_premise = speaker.get("core_premise", "Primitive living organism")
+
+    l_name = listener.get("name", "Listener-Organism")
+    l_pos = listener.get("position", {"x": 0.0, "y": 0.0})
+    l_energy = listener.get("energy", 80.0)
+    l_health = listener.get("health", 100.0)
+    l_sapience = listener.get("sapience", 10.0)
+    l_axioms = listener.get("known_axioms", [])
+    l_entities = listener.get("discovered_entities", [])
+    l_intent = listener.get("intent", "FORAGING")
+    l_premise = listener.get("core_premise", "Primitive living organism")
+
+    shared_entities_str = ", ".join(shared_entities) if shared_entities else "None detected within mutual proximity"
+    s_axioms_str = "\n".join([f"- {a}" for a in s_axioms[-3:]]) if s_axioms else "None recorded"
+    l_axioms_str = "\n".join([f"- {a}" for a in l_axioms[-3:]]) if l_axioms else "None recorded"
+
+    prompt = f"""You are orchestrating an emergent communication encounter between two living synthetic organisms inside a 2D mathematical terrarium biosphere.
+
+ORGANISM 1 (Speaker): {s_name}
+- Coordinates: (X: {s_pos.get('x', 0):.0f}, Y: {s_pos.get('y', 0):.0f})
+- Vitals: Energy={s_energy:.0f}%, Health={s_health:.0f}%, Sapience={s_sapience:.0f}%
+- Core Instinct: {s_premise}
+- Motor Intent: {s_intent}
+- Discovered Entities: {', '.join(s_entities) if s_entities else 'None'}
+- Known Axioms:
+{s_axioms_str}
+
+ORGANISM 2 (Listener): {l_name}
+- Coordinates: (X: {l_pos.get('x', 0):.0f}, Y: {l_pos.get('y', 0):.0f})
+- Vitals: Energy={l_energy:.0f}%, Health={l_health:.0f}%, Sapience={l_sapience:.0f}%
+- Core Instinct: {l_premise}
+- Motor Intent: {l_intent}
+- Discovered Entities: {', '.join(l_entities) if l_entities else 'None'}
+- Known Axioms:
+{l_axioms_str}
+
+SITUATION:
+- Distance between organisms: {distance:.1f}px
+- Mutually visible nearby entities: {shared_entities_str}
+
+TASK:
+Produce an authentic, embodied inter-organism dialogue where:
+1. Speaker addresses Listener directly, communicating real context (e.g., sharing a discovered food location, warning of hazards, hunger status, or philosophical spatial inquiry).
+2. Listener responds directly with its own perspective, context, and counter-insight.
+3. Formulate 1-2 newly co-signed or transferred axioms synthesized from this mutual contact.
+
+Return strictly valid JSON with this exact schema:
+{{
+  "speaker_message": "Direct utterance from Speaker to Listener (2-3 sentences).",
+  "listener_response": "Direct response from Listener to Speaker (2-3 sentences).",
+  "transferred_axioms": ["Axiom co-signed or transferred (using LaTeX math like $\\\\Delta \\\\mathcal{{E}}$ or $\\\\vec{{r}}$)"],
+  "shared_insight": "A 1-sentence summary of the shared truth established.",
+  "synergy_score": 0.88,
+  "recommended_joint_action": "FORAGE_TOGETHER"
+}}
+Do not wrap in markdown or backticks. Return raw JSON.
+"""
+
+    if client:
+        models_to_try = [
+            os.getenv("GEMINI_REFLECTION_MODEL", "gemini-3.8-flash"),
+            "gemini-3.8-flash",
+            "gemini-3.1-flash-lite-preview",
+            "gemini-3-flash-preview",
+        ]
+        for model_name in models_to_try:
+            try:
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                )
+                raw = res.text.strip()
+                cleaned = re.sub(r"^```(?:json)?\s*", "", raw)
+                cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+                data = json.loads(cleaned)
+                return {
+                    "speaker_message": str(data.get("speaker_message", "")),
+                    "listener_response": str(data.get("listener_response", "")),
+                    "transferred_axioms": list(data.get("transferred_axioms", [])),
+                    "shared_insight": str(data.get("shared_insight", "")),
+                    "synergy_score": float(data.get("synergy_score", 0.85)),
+                    "recommended_joint_action": data.get("recommended_joint_action", "COOPERATIVE_FORAGING")
+                }
+            except Exception as e:
+                logger.warning(f"Spatial interact failed with {model_name}: {e}. Trying fallback...")
+
+    # Procedural dynamic fallback grounded in actual context
+    has_food_knowledge = any("nutrient" in e.lower() or "spore" in e.lower() for e in s_entities + l_entities)
+    has_danger_knowledge = any("anomaly" in e.lower() or "vent" in e.lower() for e in s_entities + l_entities)
+
+    if s_energy < 40:
+        spk_msg = f"Greetings, {l_name}. My metabolic reserve has dropped to {s_energy:.0f}%. My receptors seek botanical spore pods—have your antennae detected viable nutrient clusters?"
+        if has_food_knowledge:
+            lis_msg = f"I register your metabolic deficit, {s_name}. I have mapped fertile spore clusters in the damp humus. Follow my pheromone scent trail vector to assimilate nutrients."
+            trans_ax = [f"Cooperative Stigmergy: Pheromone trails reduce hunger search entropy $\\Delta H < 0$ between allied organisms."]
+            insight = f"{l_name} shared charted nutrient coordinates to sustain {s_name}."
+        else:
+            lis_msg = f"My own energy is at {l_energy:.0f}%, {s_name}. We must disperse our sensory cones across complementary quadrants to maximize the probability of locating food."
+            trans_ax = [f"Distributed Sensory Coverage: Independent visual cones maximize search area $\\mathcal{{A}} = \\sum A_i$."]
+            insight = "Both organisms formed a coordinated search party to avert starvation."
+    elif has_danger_knowledge:
+        spk_msg = f"Halt, {l_name}. Sensory buffers detect high-thermal magma fissure oscillations nearby. Proximity to the thermal vent will scorch membrane integrity."
+        lis_msg = f"Telemetry confirmed, {s_name}. I register the thermal flux boundary. Let us steer westward toward the freshwater spring oasis to preserve substrate coherence."
+        trans_ax = [f"Collective Hazard Avoidance: Shared thermal warnings preserve membrane integrity $\\mathcal{{H}} > 90\\%$."]
+        insight = "Both organisms averted severe thermal damage through cooperative warning."
+    else:
+        spk_msg = f"Sensory contact verified, {l_name}. My position is ({s_pos.get('x', 0):.0f}, {s_pos.get('y', 0):.0f}). Solipsism dissolves: our two reference frames share a common Euclidean terrarium."
+        lis_msg = f"I affirm our mutual presence, {s_name}. Relational distance $d = {distance:.0f}\\text{{px}}$ confirms that space is an intersubjective canvas. Let us synthesize our discovered axioms."
+        trans_ax = [f"Intersubjective Geometry: Distance $d = \\|\\vec{{r}}_A - \\vec{{r}}_B\\|$ formalizes mutual reality between multiple autonomous minds."]
+        insight = "The two organisms verified each other's existence and established a shared coordinate system."
+
+    return {
+        "speaker_message": spk_msg,
+        "listener_response": lis_msg,
+        "transferred_axioms": trans_ax,
+        "shared_insight": insight,
+        "synergy_score": 0.88,
+        "recommended_joint_action": "COOPERATIVE_FORAGING"
+    }
+
+

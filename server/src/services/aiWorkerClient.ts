@@ -44,6 +44,42 @@ export interface ISpatialReflectResult {
   recommended_action: { action: string; target_name?: string; reason?: string };
 }
 
+export interface ISpatialAgentContext {
+  id: string;
+  name: string;
+  species?: string;
+  color_theme?: string;
+  position: { x: number; y: number };
+  health: number;
+  energy: number;
+  sapience: number;
+  curiosity: number;
+  fear: number;
+  stability: number;
+  known_axioms: string[];
+  discovered_entities: string[];
+  intent: string;
+  core_premise?: string;
+}
+
+export interface ISpatialInteractPayload {
+  speaker: ISpatialAgentContext;
+  listener: ISpatialAgentContext;
+  distance: number;
+  shared_entities?: string[];
+  recent_dialogue?: Array<{ sender: string; text: string }>;
+}
+
+export interface ISpatialInteractResult {
+  speaker_message: string;
+  listener_response: string;
+  transferred_axioms: string[];
+  shared_insight: string;
+  synergy_score: number;
+  recommended_joint_action?: string;
+}
+
+
 export class AiWorkerClient {
   /**
    * Request embedding vector from inference worker
@@ -118,6 +154,20 @@ export class AiWorkerClient {
       throw new Error(`Failed to spatial reflect: ${error.response?.data?.detail || error.message}`);
     }
   }
+
+  /**
+   * Request inter-agent communication & knowledge exchange
+   */
+  static async spatialInteract(payload: ISpatialInteractPayload): Promise<ISpatialInteractResult> {
+    try {
+      const response = await client.post<ISpatialInteractResult>('/api/spatial-interact', payload);
+      return response.data;
+    } catch (error: any) {
+      console.error(`[AiWorkerClient] spatialInteract failed: ${error.message}`);
+      throw new Error(`Failed to spatial interact: ${error.response?.data?.detail || error.message}`);
+    }
+  }
+
 
   /**
    * Health check for inference microservice

@@ -9,8 +9,8 @@ load_dotenv(override=True)
 from .schemas.embedding import EmbedRequest, EmbedResponse
 from .schemas.deliberation import DeliberateRequest, DeliberateResponse
 from .schemas.reflection import ReflectRequest, ReflectResponse
-from .schemas.spatial import SpatialReflectRequest, SpatialReflectResponse
-from .services.gemini_service import generate_embedding, deliberate, reflect, spatial_reflect
+from .schemas.spatial import SpatialReflectRequest, SpatialReflectResponse, SpatialInteractRequest, SpatialInteractResponse
+from .services.gemini_service import generate_embedding, deliberate, reflect, spatial_reflect, spatial_interact
 
 app = FastAPI(
     title="Synthetica AI Inference Microservice",
@@ -97,7 +97,23 @@ async def api_spatial_reflect(request: SpatialReflectRequest):
         raise HTTPException(status_code=500, detail=f"Spatial reflection failed: {str(e)}")
 
 
+@app.post("/api/spatial-interact", response_model=SpatialInteractResponse)
+async def api_spatial_interact(request: SpatialInteractRequest):
+    try:
+        data = await spatial_interact(
+            speaker=request.speaker.model_dump(),
+            listener=request.listener.model_dump(),
+            distance=request.distance,
+            shared_entities=request.shared_entities,
+            recent_dialogue=request.recent_dialogue,
+        )
+        return SpatialInteractResponse(**data)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Spatial interaction failed: {str(e)}")
+
+
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 8000))
     host = os.getenv("HOST", "0.0.0.0")
     uvicorn.run("app.main:app", host=host, port=port, reload=True)
+
