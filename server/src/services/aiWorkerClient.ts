@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const AI_WORKER_URL = process.env.AI_WORKER_URL || 'http://localhost:8000';
+const AI_WORKER_URL = process.env.AI_WORKER_URL || 'http://localhost:8005';
 
 const client = axios.create({
   baseURL: AI_WORKER_URL,
@@ -19,6 +19,29 @@ export interface IReflectionResult {
   insight: string;
   deltaStance: string;
   convergenceScore: number;
+}
+
+export interface ISpatialReflectPayload {
+  agent_id?: string;
+  core_premise?: string;
+  position?: { x: number; y: number };
+  perceived_objects: Array<{
+    id: string;
+    name: string;
+    type: string;
+    distance: number;
+    bearing: number;
+    signature: string;
+  }>;
+  internal_state?: { curiosity: number; fear: number; stability: number };
+  recent_axioms?: string[];
+}
+
+export interface ISpatialReflectResult {
+  monologue: string;
+  new_axiom: string;
+  delta_state: { curiosity: number; fear: number; stability: number };
+  recommended_action: { action: string; target_name?: string; reason?: string };
 }
 
 export class AiWorkerClient {
@@ -80,6 +103,19 @@ export class AiWorkerClient {
     } catch (error: any) {
       console.error(`[AiWorkerClient] reflect failed: ${error.message}`);
       throw new Error(`Failed to reflect: ${error.response?.data?.detail || error.message}`);
+    }
+  }
+
+  /**
+   * Request spatial sensory reflection for 2D Arena
+   */
+  static async spatialReflect(payload: ISpatialReflectPayload): Promise<ISpatialReflectResult> {
+    try {
+      const response = await client.post<ISpatialReflectResult>('/api/spatial-reflect', payload);
+      return response.data;
+    } catch (error: any) {
+      console.error(`[AiWorkerClient] spatialReflect failed: ${error.message}`);
+      throw new Error(`Failed to spatial reflect: ${error.response?.data?.detail || error.message}`);
     }
   }
 

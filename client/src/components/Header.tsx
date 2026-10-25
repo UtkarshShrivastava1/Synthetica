@@ -1,11 +1,11 @@
-import { Cpu, PlusCircle, History, Activity, Sparkles, CheckCircle2, Download, FastForward, Brain, MessageSquare } from 'lucide-react';
+import { Cpu, PlusCircle, History, Activity, Sparkles, CheckCircle2, Download, FastForward, Brain, MessageSquare, Compass } from 'lucide-react';
 import { ISession } from '../types';
 
 interface HeaderProps {
   session: ISession | null;
   isConnected: boolean;
-  activeTab: 'arena' | 'knowledge';
-  onTabChange: (tab: 'arena' | 'knowledge') => void;
+  activeTab: 'arena' | 'knowledge' | 'spatial';
+  onTabChange: (tab: 'arena' | 'knowledge' | 'spatial') => void;
   onOpenNewModal: () => void;
   onOpenHistoryModal: () => void;
   onOpenExportModal: () => void;
@@ -118,6 +118,21 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <MessageSquare className="w-3.5 h-3.5" />
           <span>Arena Feed</span>
+        </button>
+
+        <button
+          onClick={() => onTabChange('spatial')}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            activeTab === 'spatial'
+              ? 'bg-gradient-to-r from-cyan-600 to-indigo-600 text-white shadow-sm shadow-cyan-500/20'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Compass className="w-3.5 h-3.5 text-cyan-400" />
+          <span>2D Spatial Arena</span>
+          <span className="px-1.5 py-0.2 rounded text-[9px] bg-cyan-400/20 text-cyan-300 font-bold border border-cyan-400/30">
+            NEW
+          </span>
         </button>
 
         <button

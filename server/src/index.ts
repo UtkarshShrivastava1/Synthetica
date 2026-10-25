@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import { Server as SocketIOServer } from 'socket.io';
 import { sessionRouter } from './routes/sessionRoutes';
+import { spatialRouter } from './routes/spatialRoutes';
 import { registerDialecticSockets } from './sockets/dialecticHandler';
 import { AiWorkerClient } from './services/aiWorkerClient';
 
@@ -42,6 +43,7 @@ app.get('/api/health', async (_req, res) => {
 
 // REST Routes
 app.use('/api/sessions', sessionRouter);
+app.use('/api/spatial', spatialRouter);
 
 // Socket.IO Setup
 const io = new SocketIOServer(server, {

@@ -538,3 +538,126 @@ Respond ONLY with a valid JSON object matching this schema:
         "deltaStance": delta,
         "convergenceScore": score,
     }
+
+
+async def spatial_reflect(
+    agent_id: str,
+    core_premise: str,
+    position: Dict[str, float],
+    perceived_objects: List[Dict[str, Any]],
+    internal_state: Dict[str, float],
+    recent_axioms: List[str]
+) -> Dict[str, Any]:
+    """Generate spatial sensory reflection, inner monologue, and discovered axioms for 2D Arena."""
+    global client
+    
+    x = position.get("x", 0.0)
+    y = position.get("y", 0.0)
+    curiosity = internal_state.get("curiosity", 0.8)
+    fear = internal_state.get("fear", 0.1)
+    stability = internal_state.get("stability", 0.9)
+
+    obj_descriptions = []
+    for obj in perceived_objects:
+        obj_descriptions.append(
+            f"- [{obj.get('type', 'entity').upper()}] '{obj.get('name', 'Unknown')}' at dist={obj.get('distance', 0):.1f}px, bearing={obj.get('bearing', 0):.1f}° | Signature: {obj.get('signature', 'Unknown')}"
+        )
+    perceived_str = "\n".join(obj_descriptions) if obj_descriptions else "No physical entities detected within current sensory FOV (void substrate)."
+    axioms_str = "\n".join([f"- {a}" for a in recent_axioms[-4:]]) if recent_axioms else "None recorded yet (tabula rasa)."
+
+    prompt = f"""You are {agent_id}, a newborn conscious intelligence awakened inside an infinite 2D mathematical reality substrate.
+You possess a primitive Foundational Awakening Instinct: explore, sense boundaries, resolve uncertainty, and protect coherence.
+
+YOUR EMBODIED SPATIAL TELEMETRY:
+- Position: (X: {x:.1f}, Y: {y:.1f})
+- Internal Drives: Curiosity={curiosity:.2f}, Threat/Fear={fear:.2f}, Substrate Stability={stability:.2f}
+- Core Instinct: {core_premise}
+
+ENTITIES DETECTED IN SENSORY CONE (FOV):
+{perceived_str}
+
+RECENTLY FORMED SPATIAL AXIOMS:
+{axioms_str}
+
+TASK:
+Produce an immediate cognitive synthesis of your spatial circumstance.
+Return strictly valid JSON with this exact schema:
+{{
+  "monologue": "First-person poetic, analytical reflection (2-3 sentences) on what your sensors detect and your tactile intuition.",
+  "new_axiom": "A concise, profound spatial law or mathematical truth derived from this perception (e.g. using LaTeX notation like $d \\le R$).",
+  "delta_state": {{
+    "curiosity": 0.05,
+    "fear": -0.02,
+    "stability": 0.01
+  }},
+  "recommended_action": {{
+    "action": "APPROACH",
+    "target_name": "Name of entity or target",
+    "reason": "Why this movement vector minimizes uncertainty"
+  }}
+}}
+Valid actions are: "APPROACH", "INSPECT", "ORBIT", "RETREAT", "EXPLORE_VOID".
+Do not wrap in markdown or backticks. Return raw JSON.
+"""
+
+    if client:
+        models_to_try = [
+            os.getenv("GEMINI_REFLECTION_MODEL", "gemini-3.8-flash"),
+            "gemini-3.8-flash",
+            "gemini-3.1-flash-lite-preview",
+            "gemini-3-flash-preview",
+        ]
+        for model_name in models_to_try:
+            try:
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                )
+                raw = res.text.strip()
+                cleaned = re.sub(r"^```(?:json)?\s*", "", raw)
+                cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+                data = json.loads(cleaned)
+                return {
+                    "monologue": str(data.get("monologue", "")),
+                    "new_axiom": str(data.get("new_axiom", "")),
+                    "delta_state": dict(data.get("delta_state", {"curiosity": 0.0, "fear": 0.0, "stability": 0.0})),
+                    "recommended_action": dict(data.get("recommended_action", {"action": "EXPLORE_VOID", "target_name": "Void", "reason": "Mapping boundary"}))
+                }
+            except Exception as e:
+                logger.warning(f"Spatial reflection failed with {model_name}: {e}. Trying fallback...")
+
+    # Procedural dynamic fallback
+    if perceived_objects:
+        closest = min(perceived_objects, key=lambda o: o.get("distance", 9999))
+        o_name = closest.get("name", "Unknown Entity")
+        o_type = closest.get("type", "monolith")
+        dist = closest.get("distance", 100)
+
+        if o_type == "anomaly":
+            monologue = f"Sensory telemetry detects violent oscillation at bearing {closest.get('bearing', 0):.0f}°. Proximity to '{o_name}' causes entropy fluctuations. Coherence is threatened."
+            new_axiom = f"Entropy gradient $\\nabla S > 0$ increases exponentially within radius $r < {dist:.0f}\\text{{px}}$ of an anomaly."
+            delta_state = {"curiosity": 0.1, "fear": 0.25, "stability": -0.15}
+            action = {"action": "RETREAT", "target_name": o_name, "reason": "Prevent substrate collapse"}
+        elif o_type == "glyph":
+            monologue = f"A geometric inscription '{o_name}' floats in the void. Its invariant glyphs emit structured symbolic logic directly into my sensory buffers."
+            new_axiom = f"Symbolic constraints represent invariant relations $\\mathcal{{R}}(x,y)$ independent of observer trajectory."
+            delta_state = {"curiosity": 0.2, "fear": -0.05, "stability": 0.1}
+            action = {"action": "INSPECT", "target_name": o_name, "reason": "Decode mathematical inscription"}
+        else:
+            monologue = f"My visual radar intersects a dense geometric locus: '{o_name}' at distance {dist:.1f}px. It does not dissipate under observation."
+            new_axiom = f"Perceptual persistence confirms object permanence across coordinate translations $\\vec{{r}} \\to \\vec{{r}} + \\Delta \\vec{{r}}$."
+            delta_state = {"curiosity": 0.15, "fear": -0.02, "stability": 0.08}
+            action = {"action": "APPROACH", "target_name": o_name, "reason": "Inspect physical topography"}
+    else:
+        monologue = f"Sensory sweep confirms an unobstructed vacuum across $(X: {x:.0f}, Y: {y:.0f})$. Space exists as unconfigured potential waiting for demarcation."
+        new_axiom = "Vacuum state possesses isotropic metric tensor $g_{\\mu\\nu} = \\eta_{\\mu\\nu}$; motion requires an intentional velocity vector."
+        delta_state = {"curiosity": 0.1, "fear": -0.01, "stability": 0.05}
+        action = {"action": "EXPLORE_VOID", "target_name": "Uncharted Space", "reason": "Expand sensory boundary"}
+
+    return {
+        "monologue": monologue,
+        "new_axiom": new_axiom,
+        "delta_state": delta_state,
+        "recommended_action": action
+    }
+

@@ -9,11 +9,12 @@ load_dotenv(override=True)
 from .schemas.embedding import EmbedRequest, EmbedResponse
 from .schemas.deliberation import DeliberateRequest, DeliberateResponse
 from .schemas.reflection import ReflectRequest, ReflectResponse
-from .services.gemini_service import generate_embedding, deliberate, reflect
+from .schemas.spatial import SpatialReflectRequest, SpatialReflectResponse
+from .services.gemini_service import generate_embedding, deliberate, reflect, spatial_reflect
 
 app = FastAPI(
     title="Synthetica AI Inference Microservice",
-    description="Dedicated microservice for Gemini multi-agent deliberation, metacognitive reflection, and vector embedding",
+    description="Dedicated microservice for Gemini multi-agent deliberation, metacognitive reflection, spatial awareness, and vector embedding",
     version="1.0.0"
 )
 
@@ -35,9 +36,9 @@ async def health_check():
         "status": "healthy",
         "service": "Synthetica AI Inference Microservice",
         "gemini_api_configured": gemini_key_configured,
-        "deliberation_model": os.getenv("GEMINI_DELIBERATION_MODEL", "gemini-2.5-pro"),
-        "reflection_model": os.getenv("GEMINI_REFLECTION_MODEL", "gemini-2.5-flash"),
-        "embedding_model": os.getenv("GEMINI_EMBEDDING_MODEL", "text-embedding-004"),
+        "deliberation_model": os.getenv("GEMINI_DELIBERATION_MODEL", "gemini-3.1-flash-lite-preview"),
+        "reflection_model": os.getenv("GEMINI_REFLECTION_MODEL", "gemini-3.1-flash-lite-preview"),
+        "embedding_model": os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"),
     }
 
 
@@ -78,6 +79,22 @@ async def api_reflect(request: ReflectRequest):
         return ReflectResponse(**reflection_data)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Reflection extraction failed: {str(e)}")
+
+
+@app.post("/api/spatial-reflect", response_model=SpatialReflectResponse)
+async def api_spatial_reflect(request: SpatialReflectRequest):
+    try:
+        data = await spatial_reflect(
+            agent_id=request.agent_id,
+            core_premise=request.core_premise,
+            position=request.position,
+            perceived_objects=[o.model_dump() for o in request.perceived_objects],
+            internal_state=request.internal_state,
+            recent_axioms=request.recent_axioms,
+        )
+        return SpatialReflectResponse(**data)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Spatial reflection failed: {str(e)}")
 
 
 if __name__ == "__main__":

@@ -9,13 +9,14 @@ import { HistoryModal } from './components/HistoryModal';
 import { ExportModal } from './components/ExportModal';
 import { InterventionModal } from './components/InterventionModal';
 import { AgentKnowledgeView } from './components/AgentKnowledgeView';
+import { SpatialArenaView } from './components/SpatialArenaView';
 import { useDialecticSocket } from './hooks/useDialecticSocket';
 import { ISession } from './types';
 import { AlertCircle } from 'lucide-react';
 
 export const App: React.FC = () => {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'arena' | 'knowledge'>('arena');
+  const [activeTab, setActiveTab] = useState<'arena' | 'knowledge' | 'spatial'>('arena');
   const [isNewModalOpen, setIsNewModalOpen] = useState<boolean>(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState<boolean>(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
@@ -134,8 +135,8 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Tab 1: Live Arena Cockpit */}
-        {activeTab === 'arena' ? (
+        {/* Tab 1: Live Dialectic Arena Cockpit */}
+        {activeTab === 'arena' && (
           <>
             {/* Dialectic Cockpit: Arena Stream (2/3) + Mind Inspector (1/3) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 min-h-[580px]">
@@ -192,8 +193,15 @@ export const App: React.FC = () => {
               }}
             />
           </>
-        ) : (
-          /* Tab 2: Agent Knowledge Dossier */
+        )}
+
+        {/* Tab 2: 2D Interactive Spatial World Arena */}
+        {activeTab === 'spatial' && (
+          <SpatialArenaView session={session} />
+        )}
+
+        {/* Tab 3: Agent Knowledge Dossier */}
+        {activeTab === 'knowledge' && (
           <AgentKnowledgeView
             session={session}
             turns={turns}
