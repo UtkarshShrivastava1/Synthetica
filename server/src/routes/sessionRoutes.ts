@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { DialecticSession, RawTurn, AgentReflection } from '../models';
+import { AiWorkerClient } from '../services/aiWorkerClient';
 
 export const sessionRouter = Router();
 
@@ -235,6 +236,131 @@ sessionRouter.get('/:id/reflections', async (req: Request, res: Response) => {
       .select('-embedding')
       .lean();
     res.json({ success: true, count: reflections.length, data: reflections });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// REST endpoint to inject external intervention
+sessionRouter.post('/:id/inject', async (req: Request, res: Response) => {
+  try {
+    const { message } = req.body;
+    if (!message || typeof message !== 'string') {
+      return res.status(400).json({ success: false, error: 'A valid message string is required' });
+    }
+
+    const session = await DialecticSession.findById(req.params.id);
+    if (!session) {
+      return res.status(404).json({ success: false, error: 'Session not found' });
+    }
+
+    const turnIndex = session.currentTurn;
+
+    let embedding: number[] = [];
+    try {
+      embedding = await AiWorkerClient.embed(message);
+    } catch (err: any) {
+      console.warn(`[Route] Error embedding intervention: ${err.message}`);
+    }
+
+    const oracleTurn = await RawTurn.create({
+      sessionId: req.params.id,
+      turnIndex,
+      sender: 'oracle',
+      recipient: 'both',
+      message,
+      retrievedMemories: [],
+      timestamp: new Date(),
+    });
+
+    if (embedding.length > 0) {
+      await AgentReflection.create({
+        sessionId: req.params.id,
+        agentId: 'oracle',
+        turnIndex,
+        insight: `[EXTERNAL PERTURBATION] ${message}`,
+        deltaStance: 'External observer introduced an anomaly/constraint into the substrate.',
+        convergenceScore: 0.5,
+        embedding,
+        createdAt: new Date(),
+      });
+    }
+
+    session.currentTurn += 1;
+    session.maxTurns += 1;
+    session.metrics.consecutiveHighScores = 0;
+    if (session.status === 'CONVERGED' || session.status === 'EXHAUSTED') {
+      session.status = 'PAUSED';
+    }
+    await session.save();
+
+    res.status(201).json({ success: true, data: oracleTurn });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Get consolidated agent knowledge dossier
+sessionRouter.get('/:id/agent-knowledge/:agentId', async (req: Request, res: Response) => {
+  try {
+    const { id, agentId } = req.params;
+    const session = await DialecticSession.findById(id).lean();
+    if (!session) {
+      return res.status(404).json({ success: false, error: 'Session not found' });
+    }
+
+    const isAgentA = agentId === 'agent_a';
+    const agentConfig = isAgentA ? session.agentConfig.agentA : session.agentConfig.agentB;
+
+    const reflections = await AgentReflection.find({ sessionId: id, agentId })
+      .sort({ turnIndex: 1 })
+      .select('-embedding')
+      .lean();
+
+    const turns = await RawTurn.find({ sessionId: id, sender: agentId })
+      .sort({ turnIndex: 1 })
+      .lean();
+
+    const interventions = await RawTurn.find({ sessionId: id, sender: 'oracle' })
+      .sort({ turnIndex: 1 })
+      .lean();
+
+    // Collect all vector memories recalled by this agent
+    const allRecalledMemories: any[] = [];
+    turns.forEach((t) => {
+      if (t.retrievedMemories && t.retrievedMemories.length > 0) {
+        t.retrievedMemories.forEach((m) => {
+          allRecalledMemories.push({
+            ...m,
+            recalledInTurn: t.turnIndex + 1,
+          });
+        });
+      }
+    });
+
+    const latestReflection = reflections.length > 0 ? reflections[reflections.length - 1] : null;
+
+    res.json({
+      success: true,
+      data: {
+        agentId,
+        config: agentConfig,
+        totalTurnsSpoken: turns.length,
+        totalAxiomsFormulated: reflections.length,
+        currentStance: latestReflection ? latestReflection.deltaStance : 'Baseline foundational instinct active.',
+        latestAxiom: latestReflection ? latestReflection.insight : agentConfig.corePremise,
+        latestConvergenceResonance: latestReflection ? latestReflection.convergenceScore : 0.5,
+        axioms: reflections.map((r) => ({
+          turnNumber: r.turnIndex + 1,
+          insight: r.insight,
+          deltaStance: r.deltaStance,
+          convergenceScore: r.convergenceScore,
+          createdAt: r.createdAt,
+        })),
+        recalledMemories: allRecalledMemories,
+        interventionsWitnessed: interventions.length,
+      },
+    });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }

@@ -68,6 +68,11 @@ export function registerDialecticSockets(io: Server) {
       await DialecticOrchestrator.abortSession(sessionId, io);
     });
 
+    // External Intervention Injection (Oracle Perturbation)
+    socket.on('session:inject', async ({ sessionId, message }: { sessionId: string; message: string }) => {
+      await DialecticOrchestrator.injectIntervention(sessionId, message, io);
+    });
+
     socket.on('disconnect', () => {
       console.log(`[Socket.IO] Client disconnected: ${socket.id}`);
     });

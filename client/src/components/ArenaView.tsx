@@ -309,6 +309,42 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   );
 
   function renderTurnCard(turn: IRawTurn, isAgentA: boolean) {
+    if (turn.sender === 'oracle') {
+      return (
+        <div
+          key={`turn-oracle-${turn.turnIndex}`}
+          className="w-full my-2 flex flex-col items-center animate-fade-in"
+        >
+          <div className="w-full rounded-2xl p-4 md:p-5 border border-fuchsia-500/50 bg-gradient-to-br from-[#1E0926] via-[#14061A] to-[#0A020E] shadow-xl shadow-fuchsia-950/40 relative overflow-hidden">
+            <div className="absolute -top-12 -right-12 w-32 h-32 rounded-full bg-fuchsia-500/15 blur-2xl pointer-events-none" />
+            <div className="flex items-center justify-between gap-3 mb-2 pb-2 border-b border-fuchsia-500/25 text-xs">
+              <div className="flex items-center gap-2">
+                <div className="w-6 h-6 rounded-lg bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/40 flex items-center justify-center">
+                  <Sparkles className="w-3.5 h-3.5 text-fuchsia-300" />
+                </div>
+                <span className="font-extrabold text-fuchsia-300 tracking-wide uppercase text-[11px]">
+                  External Oracle Intervention
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-fuchsia-950/80 text-fuchsia-300 border border-fuchsia-800/60 font-mono">
+                  Reality Perturbation
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-fuchsia-400/80 text-[11px]">
+                <Clock className="w-3 h-3 text-fuchsia-400" />
+                <span>{new Date(turn.timestamp).toLocaleTimeString()}</span>
+              </div>
+            </div>
+            <p className="text-[13.5px] leading-relaxed text-fuchsia-100 font-medium italic selection:bg-fuchsia-500/40">
+              "{turn.message}"
+            </p>
+            <div className="mt-2 text-[10px] text-fuchsia-400/70 font-mono">
+              &bull; Injected by External Observer into Atlas Vector Memory
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     const isExpanded = !!expandedMemories[turn.turnIndex];
     const hasMemories = turn.retrievedMemories && turn.retrievedMemories.length > 0;
     const isHighlighted = highlightedTurnIndex === turn.turnIndex;

@@ -146,6 +146,15 @@ export function useDialecticSocket(activeSessionId: string | null) {
     }
   }, [activeSessionId]);
 
+  const injectIntervention = useCallback(
+    (message: string) => {
+      if (socketRef.current && activeSessionId) {
+        socketRef.current.emit('session:inject', { sessionId: activeSessionId, message });
+      }
+    },
+    [activeSessionId]
+  );
+
   return {
     isConnected,
     session,
@@ -159,6 +168,7 @@ export function useDialecticSocket(activeSessionId: string | null) {
     resumeSession,
     stepSession,
     abortSession,
+    injectIntervention,
     setSession,
     setTurns,
     setReflections,

@@ -11,7 +11,7 @@ const client = axios.create({
 });
 
 export interface IRecentTurnPayload {
-  sender: 'agent_a' | 'agent_b';
+  sender: 'agent_a' | 'agent_b' | 'oracle';
   message: string;
 }
 

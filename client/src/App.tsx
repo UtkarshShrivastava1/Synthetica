@@ -7,15 +7,19 @@ import { SessionControls } from './components/SessionControls';
 import { SessionModal } from './components/SessionModal';
 import { HistoryModal } from './components/HistoryModal';
 import { ExportModal } from './components/ExportModal';
+import { InterventionModal } from './components/InterventionModal';
+import { AgentKnowledgeView } from './components/AgentKnowledgeView';
 import { useDialecticSocket } from './hooks/useDialecticSocket';
 import { ISession } from './types';
 import { AlertCircle } from 'lucide-react';
 
 export const App: React.FC = () => {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'arena' | 'knowledge'>('arena');
   const [isNewModalOpen, setIsNewModalOpen] = useState<boolean>(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState<boolean>(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
+  const [isInterventionModalOpen, setIsInterventionModalOpen] = useState<boolean>(false);
   const [highlightedTurnIndex, setHighlightedTurnIndex] = useState<number | null>(null);
   const [scrubTurn, setScrubTurn] = useState<number>(1);
 
@@ -32,6 +36,7 @@ export const App: React.FC = () => {
     resumeSession,
     stepSession,
     abortSession,
+    injectIntervention,
     setSession,
   } = useDialecticSocket(activeSessionId);
 
@@ -110,9 +115,12 @@ export const App: React.FC = () => {
       <Header
         session={session}
         isConnected={isConnected}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
         onOpenNewModal={() => setIsNewModalOpen(true)}
         onOpenHistoryModal={() => setIsHistoryModalOpen(true)}
         onOpenExportModal={() => setIsExportModalOpen(true)}
+        onOpenInterventionModal={() => setIsInterventionModalOpen(true)}
         onExtendSession={handleExtendSession}
       />
 
@@ -126,21 +134,54 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Dialectic Cockpit: Arena Stream (2/3) + Mind Inspector (1/3) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 min-h-[580px]">
-          {/* Arena View: Dual Column Debate Feed */}
-          <div className="lg:col-span-8 h-[580px] lg:h-[620px]">
-            <ArenaView
-              session={session}
-              turns={visibleTurns}
-              thinkingState={thinkingState}
-              highlightedTurnIndex={highlightedTurnIndex}
-            />
-          </div>
+        {/* Tab 1: Live Arena Cockpit */}
+        {activeTab === 'arena' ? (
+          <>
+            {/* Dialectic Cockpit: Arena Stream (2/3) + Mind Inspector (1/3) */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 min-h-[580px]">
+              {/* Arena View: Dual Column Debate Feed */}
+              <div className="lg:col-span-8 h-[580px] lg:h-[620px]">
+                <ArenaView
+                  session={session}
+                  turns={visibleTurns}
+                  thinkingState={thinkingState}
+                  highlightedTurnIndex={highlightedTurnIndex}
+                />
+              </div>
 
-          {/* Mind Inspector: Introspective passes & delta-stances */}
-          <div className="lg:col-span-4 h-[580px] lg:h-[620px]">
-            <MindInspector
+              {/* Mind Inspector: Introspective passes & delta-stances */}
+              <div className="lg:col-span-4 h-[580px] lg:h-[620px]">
+                <MindInspector
+                  reflections={visibleReflections}
+                  session={session}
+                  onSelectTurn={(turnIndex) => {
+                    setHighlightedTurnIndex(turnIndex);
+                    if (turnIndex >= scrubTurn) {
+                      setScrubTurn(turnIndex + 1);
+                    }
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Session Playback & Stepper Dock */}
+            <SessionControls
+              session={session}
+              turns={turns}
+              onStart={startSession}
+              onPause={pauseSession}
+              onResume={resumeSession}
+              onStep={stepSession}
+              onAbort={abortSession}
+              currentScrubTurn={scrubTurn}
+              onScrubChange={(turn) => {
+                setScrubTurn(turn);
+                setHighlightedTurnIndex(turn - 1);
+              }}
+            />
+
+            {/* Bottom Dock: Recharts Convergence Trajectory & Metrics */}
+            <MetricsDock
               reflections={visibleReflections}
               session={session}
               onSelectTurn={(turnIndex) => {
@@ -150,36 +191,15 @@ export const App: React.FC = () => {
                 }
               }}
             />
-          </div>
-        </div>
-
-        {/* Session Playback & Stepper Dock */}
-        <SessionControls
-          session={session}
-          turns={turns}
-          onStart={startSession}
-          onPause={pauseSession}
-          onResume={resumeSession}
-          onStep={stepSession}
-          onAbort={abortSession}
-          currentScrubTurn={scrubTurn}
-          onScrubChange={(turn) => {
-            setScrubTurn(turn);
-            setHighlightedTurnIndex(turn - 1);
-          }}
-        />
-
-        {/* Bottom Dock: Recharts Convergence Trajectory & Metrics */}
-        <MetricsDock
-          reflections={visibleReflections}
-          session={session}
-          onSelectTurn={(turnIndex) => {
-            setHighlightedTurnIndex(turnIndex);
-            if (turnIndex >= scrubTurn) {
-              setScrubTurn(turnIndex + 1);
-            }
-          }}
-        />
+          </>
+        ) : (
+          /* Tab 2: Agent Knowledge Dossier */
+          <AgentKnowledgeView
+            session={session}
+            turns={turns}
+            reflections={reflections}
+          />
+        )}
       </main>
 
       {/* Topic & Premise Configurator Modal */}
@@ -204,6 +224,14 @@ export const App: React.FC = () => {
         session={session}
         turns={turns}
         reflections={reflections}
+      />
+
+      {/* External Intervention Modal */}
+      <InterventionModal
+        isOpen={isInterventionModalOpen}
+        onClose={() => setIsInterventionModalOpen(false)}
+        onInject={injectIntervention}
+        session={session}
       />
     </div>
   );

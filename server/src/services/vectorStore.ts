@@ -42,7 +42,7 @@ export class VectorStoreService {
             limit: limit,
             filter: {
               sessionId: { $eq: sessionId },
-              agentId: { $eq: agentId },
+              agentId: { $in: [agentId, 'oracle'] },
             },
           },
         },
@@ -73,7 +73,7 @@ export class VectorStoreService {
     try {
       const priorReflections = await AgentReflection.find({
         sessionId,
-        agentId,
+        agentId: { $in: [agentId, 'oracle'] },
       }).select('_id insight embedding').lean();
 
       if (!priorReflections || priorReflections.length === 0) {

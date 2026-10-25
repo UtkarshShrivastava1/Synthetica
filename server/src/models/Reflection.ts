@@ -2,7 +2,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 
 export interface IAgentReflection extends Document {
   sessionId: string;
-  agentId: 'agent_a' | 'agent_b';
+  agentId: 'agent_a' | 'agent_b' | 'oracle';
   turnIndex: number;
   insight: string;
   deltaStance: string;
@@ -14,7 +14,7 @@ export interface IAgentReflection extends Document {
 const AgentReflectionSchema = new Schema<IAgentReflection>(
   {
     sessionId: { type: String, required: true, index: true },
-    agentId: { type: String, enum: ['agent_a', 'agent_b'], required: true, index: true },
+    agentId: { type: String, enum: ['agent_a', 'agent_b', 'oracle'], required: true, index: true },
     turnIndex: { type: Number, required: true },
     insight: { type: String, required: true },
     deltaStance: { type: String, required: true },

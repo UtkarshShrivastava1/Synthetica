@@ -35,8 +35,8 @@ export interface IRawTurn {
   turnId?: string;
   sessionId: string;
   turnIndex: number;
-  sender: 'agent_a' | 'agent_b';
-  recipient: 'agent_a' | 'agent_b';
+  sender: 'agent_a' | 'agent_b' | 'oracle';
+  recipient: 'agent_a' | 'agent_b' | 'both';
   message: string;
   retrievedMemories: IRetrievedMemory[];
   timestamp: string;
@@ -45,7 +45,7 @@ export interface IRawTurn {
 export interface IAgentReflection {
   reflectionId: string;
   sessionId: string;
-  agentId: 'agent_a' | 'agent_b';
+  agentId: 'agent_a' | 'agent_b' | 'oracle';
   turnIndex: number;
   insight: string;
   deltaStance: string;
@@ -57,4 +57,29 @@ export interface IThinkingState {
   agentId: 'agent_a' | 'agent_b';
   step: 'retrieving' | 'deliberating' | 'reflecting' | null;
   turnIndex?: number;
+}
+
+export interface IAxiomItem {
+  turnNumber: number;
+  insight: string;
+  deltaStance: string;
+  convergenceScore: number;
+  createdAt: string;
+}
+
+export interface IRecalledMemoryItem extends IRetrievedMemory {
+  recalledInTurn: number;
+}
+
+export interface IAgentKnowledgeDossier {
+  agentId: 'agent_a' | 'agent_b';
+  config: IAgentConfig;
+  totalTurnsSpoken: number;
+  totalAxiomsFormulated: number;
+  currentStance: string;
+  latestAxiom: string;
+  latestConvergenceResonance: number;
+  axioms: IAxiomItem[];
+  recalledMemories: IRecalledMemoryItem[];
+  interventionsWitnessed: number;
 }

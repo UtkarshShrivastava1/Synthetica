@@ -112,6 +112,88 @@ export class DialecticOrchestrator {
     return session;
   }
 
+  /**
+   * External Human / Oracle Intervention
+   */
+  static async injectIntervention(
+    sessionId: string,
+    message: string,
+    io: SocketIOServer
+  ): Promise<any> {
+    const session = await DialecticSession.findById(sessionId);
+    if (!session) return null;
+
+    const turnIndex = session.currentTurn;
+
+    // 1. Vectorize the intervention for memory persistence
+    let embedding: number[] = [];
+    try {
+      embedding = await AiWorkerClient.embed(message);
+    } catch (err: any) {
+      console.warn(`[Orchestrator] Error embedding intervention: ${err.message}`);
+    }
+
+    // 2. Persist Raw Turn from 'oracle'
+    const oracleTurn = await RawTurn.create({
+      sessionId,
+      turnIndex,
+      sender: 'oracle',
+      recipient: 'both',
+      message,
+      retrievedMemories: [],
+      timestamp: new Date(),
+    });
+
+    // 3. Persist into Atlas Vector Memory as an episodic shock
+    if (embedding.length > 0) {
+      await AgentReflection.create({
+        sessionId,
+        agentId: 'oracle',
+        turnIndex,
+        insight: `[EXTERNAL PERTURBATION] ${message}`,
+        deltaStance: 'External observer introduced an anomaly/constraint into the substrate.',
+        convergenceScore: 0.5,
+        embedding,
+        createdAt: new Date(),
+      });
+    }
+
+    // 4. Expand session budget and advance turn index
+    session.currentTurn += 1;
+    session.maxTurns += 1;
+    session.metrics.consecutiveHighScores = 0;
+    if (session.status === 'CONVERGED' || session.status === 'EXHAUSTED') {
+      session.status = 'PAUSED';
+    }
+    await session.save();
+
+    // 5. Emit turn:complete to all connected clients
+    io.to(sessionId).emit('turn:complete', {
+      _id: oracleTurn._id.toString(),
+      sessionId,
+      turnIndex,
+      sender: 'oracle',
+      recipient: 'both',
+      message,
+      retrievedMemories: [],
+      timestamp: oracleTurn.timestamp,
+    });
+
+    // 6. Broadcast updated session status
+    io.to(sessionId).emit('session:status', {
+      sessionId,
+      status: session.status,
+      currentTurn: session.currentTurn,
+    });
+
+    // 7. If session is running, schedule next turn to assimilate the shock
+    if (session.status === 'RUNNING') {
+      this.scheduleNextTurn(sessionId, io, 500);
+    }
+
+    return oracleTurn;
+  }
+
   private static scheduleNextTurn(sessionId: string, io: SocketIOServer, delayMs: number = TURN_DELAY_MS): void {
     this.clearSessionTimeout(sessionId);
     const timeout = setTimeout(async () => {

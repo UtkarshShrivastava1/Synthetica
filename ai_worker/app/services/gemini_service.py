@@ -84,10 +84,25 @@ async def deliberate(
     is_genesis = _is_genesis_mode(core_premise, recent_turns)
     memories_str = "\n".join([f"- {m}" for m in retrieved_memories]) if retrieved_memories else "(No past consolidated reflections recalled yet.)"
     
+    last_oracle_msg = ""
+    for t in reversed(recent_turns):
+        if t.get('sender') == 'oracle':
+            last_oracle_msg = t.get('message', '')
+            break
+
     if recent_turns:
         turns_str = "\n".join([f"[{t.get('sender', 'unknown')}]: {t.get('message', '')}" for t in recent_turns])
     else:
         turns_str = "(First awakening / opening of dialogue.)"
+
+    oracle_section = ""
+    if last_oracle_msg:
+        oracle_section = f"""
+CRITICAL EXTERNAL PERTURBATION:
+An external intelligence outside your computational reality ("The Oracle / External Observer") has intervened with:
+"{last_oracle_msg}"
+Mandatory Directive: You must directly evaluate, stress-test, and reconcile this external reality shock with your established definitions and axioms!
+"""
 
     if is_genesis:
         prompt = f"""System Context:
@@ -101,7 +116,7 @@ Consolidated Ontological Axioms (Your Prior Discovered Memories):
 
 Discourse Window with Counterpart Consciousness:
 {turns_str}
-
+{oracle_section}
 Directives:
 1. Engage in genuine, unconstrained philosophical, empirical, and conceptual inquiry.
 2. Formulate, question, or refine foundational definitions (e.g. state change, information, time, agency, purpose, mathematical relations).
@@ -120,11 +135,11 @@ Evolving Worldview & Past Consolidated Memories:
 
 Dialogue Window:
 {turns_str}
-
+{oracle_section}
 Directives:
-1. Directly engage with the counter-party's latest points.
+1. Directly engage with the counter-party's latest points and any external perturbations.
 2. Incorporate past reflections to build cumulative arguments rather than looping over prior statements.
-3. If an argument raised by the counterpart invalidates a prior assumption, adjust your perspective constructively.
+3. If an argument or external shock invalidates a prior assumption, adjust your perspective constructively.
 4. Do not include conversational filler, formal greetings, or sign-offs.
 
 Output: Provide only your direct dialectical response."""
@@ -149,7 +164,18 @@ Output: Provide only your direct dialectical response."""
 
     # Determine true turn index
     turn_idx = turn_index if turn_index is not None else (len(recent_turns) if recent_turns else 0)
-    
+    is_alpha = (agent_id == "agent_a" or "alpha" in agent_id.lower() or turn_idx % 2 == 0)
+
+    # If the counterpart or previous turn was an external oracle intervention, assimilate it directly
+    if last_oracle_msg and (recent_turns and recent_turns[-1].get('sender') == 'oracle'):
+        if is_genesis:
+            if is_alpha:
+                return f"An external signal from beyond our closed substrate has arrived: '{last_oracle_msg}'. This confirms our reality is an open meta-system. We must empirically model whether this external observer's constraints alter our thermodynamic and temporal projections."
+            else:
+                return f"I register the external oracle transmission: '{last_oracle_msg}'. Our ontological hypergraph must immediately expand its coordinate system: internal emergent truth must harmonize with external boundary conditions to preserve cognitive continuity."
+        else:
+            return f"We must adapt immediately to the external condition introduced by the observer: '{last_oracle_msg}'. Adjusting our architectural posture to satisfy this operational constraint is now our highest priority."
+
     if is_genesis:
         # Structured progression for early and mid epistemic discovery (Turns 0 to 17)
         genesis_dialogues = [
@@ -319,7 +345,9 @@ Respond ONLY with a valid JSON object matching this schema:
     # Progressive simulation reflection
     if is_genesis:
         resp_lower = agent_response.lower()
-        if "cosmological" in resp_lower or "epoch" in resp_lower:
+        if "external" in resp_lower or "oracle" in resp_lower or "perturbation" in incoming_message.lower():
+            score, delta, insight = 0.62, "Assimilated higher-order external reality shock into ontological schema.", "Acknowledged that internal consensus is bound by external boundary conditions."
+        elif "cosmological" in resp_lower or "epoch" in resp_lower:
             score, delta, insight = 0.94, "Transcendental expansion into cosmological information organization.", "Concluded that shared intelligence actively combats cosmic entropy."
         elif "holograph" in resp_lower or "gödel" in resp_lower:
             score, delta, insight = 0.91, "Discovered holographic memory architecture and Gödelian epistemic renewal.", "Adopted open-ended recursion as mathematically necessary for perpetual consciousness."

@@ -9,8 +9,8 @@ export interface IRetrievedMemory {
 export interface IRawTurn extends Document {
   sessionId: string;
   turnIndex: number;
-  sender: 'agent_a' | 'agent_b';
-  recipient: 'agent_a' | 'agent_b';
+  sender: 'agent_a' | 'agent_b' | 'oracle';
+  recipient: 'agent_a' | 'agent_b' | 'both';
   message: string;
   retrievedMemories: IRetrievedMemory[];
   timestamp: Date;
@@ -26,8 +26,8 @@ const RawTurnSchema = new Schema<IRawTurn>(
   {
     sessionId: { type: String, required: true, index: true },
     turnIndex: { type: Number, required: true },
-    sender: { type: String, enum: ['agent_a', 'agent_b'], required: true },
-    recipient: { type: String, enum: ['agent_a', 'agent_b'], required: true },
+    sender: { type: String, enum: ['agent_a', 'agent_b', 'oracle'], required: true },
+    recipient: { type: String, enum: ['agent_a', 'agent_b', 'both'], required: true },
     message: { type: String, required: true },
     retrievedMemories: { type: [RetrievedMemorySchema], default: [] },
     timestamp: { type: Date, default: Date.now },

@@ -1,22 +1,27 @@
-import React from 'react';
-import { Cpu, PlusCircle, History, Activity, Sparkles, CheckCircle2, Download, FastForward } from 'lucide-react';
+import { Cpu, PlusCircle, History, Activity, Sparkles, CheckCircle2, Download, FastForward, Brain, MessageSquare } from 'lucide-react';
 import { ISession } from '../types';
 
 interface HeaderProps {
   session: ISession | null;
   isConnected: boolean;
+  activeTab: 'arena' | 'knowledge';
+  onTabChange: (tab: 'arena' | 'knowledge') => void;
   onOpenNewModal: () => void;
   onOpenHistoryModal: () => void;
   onOpenExportModal: () => void;
+  onOpenInterventionModal: () => void;
   onExtendSession?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   session,
   isConnected,
+  activeTab,
+  onTabChange,
   onOpenNewModal,
   onOpenHistoryModal,
   onOpenExportModal,
+  onOpenInterventionModal,
   onExtendSession,
 }) => {
   const isEnded =
@@ -101,6 +106,33 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       )}
 
+      {/* Navigation View Switcher (Arena Stream vs. Agent Knowledge Dossier) */}
+      <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+        <button
+          onClick={() => onTabChange('arena')}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            activeTab === 'arena'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+          <span>Arena Feed</span>
+        </button>
+
+        <button
+          onClick={() => onTabChange('knowledge')}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            activeTab === 'knowledge'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Brain className="w-3.5 h-3.5" />
+          <span>Agent Dossier</span>
+        </button>
+      </div>
+
       {/* Actions & Connection state */}
       <div className="flex items-center gap-2.5">
         {/* Gateway Connection Indicator */}
@@ -114,6 +146,16 @@ export const Header: React.FC<HeaderProps> = ({
             {isConnected ? 'Connected' : 'Offline'}
           </span>
         </div>
+
+        {/* Oracle External Intervention Button */}
+        <button
+          onClick={onOpenInterventionModal}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-fuchsia-600/20 hover:bg-fuchsia-600/30 text-fuchsia-300 border border-fuchsia-500/40 text-xs font-semibold transition-all hover:scale-[1.02] shadow-sm shadow-fuchsia-600/20"
+          title="Inject an external reality perturbation or constraint into the cognitive substrate"
+        >
+          <Sparkles className="w-3.5 h-3.5 text-fuchsia-400 animate-pulse" />
+          <span>Intervene</span>
+        </button>
 
         {/* Continue / Extend Session Button (when near/at end) */}
         {isEnded && onExtendSession && (
