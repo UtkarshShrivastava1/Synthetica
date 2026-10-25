@@ -77,4 +77,12 @@ async function startServer() {
   });
 }
 
+// Process safety guards to prevent unexpected gateway shutdowns
+process.on('unhandledRejection', (reason, promise) => {
+  console.warn('[Server] Unhandled Rejection at:', promise, 'reason:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[Server] Uncaught Exception:', err);
+});
+
 startServer();

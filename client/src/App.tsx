@@ -48,23 +48,48 @@ export const App: React.FC = () => {
     }
   }, [turns.length]);
 
-  // Initial load: Fetch the latest session or create a seed genesis session
+  // Initial load: Fetch the latest session or create a seed genesis session with auto-retry
   useEffect(() => {
-    fetch('/api/sessions')
-      .then((res) => res.json())
-      .then(async (data) => {
+    let isCancelled = false;
+    let retryTimeout: ReturnType<typeof setTimeout> | null = null;
+
+    const initSession = async (attempt = 1) => {
+      try {
+        const res = await fetch('/api/sessions');
+        if (!res.ok) {
+          throw new Error(`Gateway returned HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        if (isCancelled) return;
+
         if (data.success && data.data && data.data.length > 0) {
           setActiveSessionId(data.data[0]._id);
         } else {
           // Seed genesis session
           const seedRes = await fetch('/api/sessions/seed-genesis', { method: 'POST' });
           const seedData = await seedRes.json();
-          if (seedData.success && seedData.data) {
+          if (!isCancelled && seedData.success && seedData.data) {
             setActiveSessionId(seedData.data._id);
           }
         }
-      })
-      .catch((err) => console.error('Failed to initialize session:', err));
+      } catch (err: any) {
+        if (isCancelled) return;
+        // If server is still booting up (e.g. connecting to MongoDB), retry gracefully up to 10 times
+        if (attempt <= 10) {
+          const delay = Math.min(1000 * Math.pow(1.25, attempt), 3500);
+          retryTimeout = setTimeout(() => initSession(attempt + 1), delay);
+        } else {
+          console.warn('[Synthetica] Backend initialization pending. Will connect when server is online:', err.message);
+        }
+      }
+    };
+
+    initSession();
+
+    return () => {
+      isCancelled = true;
+      if (retryTimeout) clearTimeout(retryTimeout);
+    };
   }, []);
 
   const handleCreateSession = async (config: {
