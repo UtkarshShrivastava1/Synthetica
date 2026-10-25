@@ -1,5 +1,5 @@
 import React from 'react';
-import { Cpu, PlusCircle, History, Activity, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Cpu, PlusCircle, History, Activity, Sparkles, CheckCircle2, Download, FastForward } from 'lucide-react';
 import { ISession } from '../types';
 
 interface HeaderProps {
@@ -7,6 +7,8 @@ interface HeaderProps {
   isConnected: boolean;
   onOpenNewModal: () => void;
   onOpenHistoryModal: () => void;
+  onOpenExportModal: () => void;
+  onExtendSession?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -14,7 +16,15 @@ export const Header: React.FC<HeaderProps> = ({
   isConnected,
   onOpenNewModal,
   onOpenHistoryModal,
+  onOpenExportModal,
+  onExtendSession,
 }) => {
+  const isEnded =
+    session &&
+    (session.status === 'CONVERGED' ||
+      session.status === 'EXHAUSTED' ||
+      session.currentTurn >= session.maxTurns);
+
   const getStatusBadge = () => {
     if (!session) return null;
     switch (session.status) {
@@ -92,18 +102,42 @@ export const Header: React.FC<HeaderProps> = ({
       )}
 
       {/* Actions & Connection state */}
-      <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-900/60 border border-slate-800 text-[11px]">
+      <div className="flex items-center gap-2.5">
+        {/* Gateway Connection Indicator */}
+        <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900/60 border border-slate-800 text-[11px]">
           <span
             className={`w-2 h-2 rounded-full ${
               isConnected ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]' : 'bg-rose-500'
             }`}
           />
-          <span className="text-slate-400 hidden md:inline">
-            {isConnected ? 'Gateway Connected' : 'Disconnected'}
+          <span className="text-slate-400 hidden xl:inline">
+            {isConnected ? 'Connected' : 'Offline'}
           </span>
         </div>
 
+        {/* Continue / Extend Session Button (when near/at end) */}
+        {isEnded && onExtendSession && (
+          <button
+            onClick={onExtendSession}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold transition-all hover:scale-[1.02]"
+            title="Add +6 more turns to continue this dialogue"
+          >
+            <FastForward className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Continue (+6 Turns)</span>
+          </button>
+        )}
+
+        {/* Export Report & Dataset Button */}
+        <button
+          onClick={onOpenExportModal}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/60 hover:bg-slate-700/60 text-slate-300 hover:text-white border border-slate-700/50 text-xs font-medium transition-all"
+          title="Export Markdown Report or JSON dataset"
+        >
+          <Download className="w-3.5 h-3.5 text-cyan-400" />
+          <span className="hidden sm:inline">Export</span>
+        </button>
+
+        {/* Sessions Archive Explorer */}
         <button
           onClick={onOpenHistoryModal}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/60 hover:bg-slate-700/60 text-slate-300 hover:text-white border border-slate-700/50 text-xs font-medium transition-all"
@@ -113,12 +147,13 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="hidden sm:inline">Sessions</span>
         </button>
 
+        {/* Launch New Session */}
         <button
           onClick={onOpenNewModal}
           className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-cyan-500 text-white shadow-md shadow-indigo-600/25 border border-indigo-400/30 text-xs font-semibold transition-all hover:scale-[1.02]"
         >
           <PlusCircle className="w-3.5 h-3.5" />
-          <span>New Dialectic</span>
+          <span>New</span>
         </button>
       </div>
     </header>

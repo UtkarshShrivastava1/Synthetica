@@ -6,6 +6,7 @@ import { MetricsDock } from './components/MetricsDock';
 import { SessionControls } from './components/SessionControls';
 import { SessionModal } from './components/SessionModal';
 import { HistoryModal } from './components/HistoryModal';
+import { ExportModal } from './components/ExportModal';
 import { useDialecticSocket } from './hooks/useDialecticSocket';
 import { ISession } from './types';
 import { AlertCircle } from 'lucide-react';
@@ -14,6 +15,7 @@ export const App: React.FC = () => {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [isNewModalOpen, setIsNewModalOpen] = useState<boolean>(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState<boolean>(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [highlightedTurnIndex, setHighlightedTurnIndex] = useState<number | null>(null);
   const [scrubTurn, setScrubTurn] = useState<number>(1);
 
@@ -40,7 +42,7 @@ export const App: React.FC = () => {
     }
   }, [turns.length]);
 
-  // Initial load: Fetch the latest session or create a seed demo session
+  // Initial load: Fetch the latest session or create a seed genesis session
   useEffect(() => {
     fetch('/api/sessions')
       .then((res) => res.json())
@@ -48,8 +50,8 @@ export const App: React.FC = () => {
         if (data.success && data.data && data.data.length > 0) {
           setActiveSessionId(data.data[0]._id);
         } else {
-          // Seed demo session
-          const seedRes = await fetch('/api/sessions/seed-demo', { method: 'POST' });
+          // Seed genesis session
+          const seedRes = await fetch('/api/sessions/seed-genesis', { method: 'POST' });
           const seedData = await seedRes.json();
           if (seedData.success && seedData.data) {
             setActiveSessionId(seedData.data._id);
@@ -82,6 +84,23 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleExtendSession = async () => {
+    if (!activeSessionId) return;
+    try {
+      const res = await fetch(`/api/sessions/${activeSessionId}/extend`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ turnsToAdd: 6 }),
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        setSession(data.data);
+      }
+    } catch (err) {
+      console.error('Failed to extend session:', err);
+    }
+  };
+
   const visibleTurns = turns.slice(0, scrubTurn);
   const visibleReflections = reflections.filter((r) => r.turnIndex < scrubTurn);
 
@@ -93,6 +112,8 @@ export const App: React.FC = () => {
         isConnected={isConnected}
         onOpenNewModal={() => setIsNewModalOpen(true)}
         onOpenHistoryModal={() => setIsHistoryModalOpen(true)}
+        onOpenExportModal={() => setIsExportModalOpen(true)}
+        onExtendSession={handleExtendSession}
       />
 
       {/* Main Workspace */}
@@ -174,6 +195,15 @@ export const App: React.FC = () => {
         onClose={() => setIsHistoryModalOpen(false)}
         onSelectSession={(id) => setActiveSessionId(id)}
         activeSessionId={activeSessionId}
+      />
+
+      {/* Export Report & Dataset Modal */}
+      <ExportModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        session={session}
+        turns={turns}
+        reflections={reflections}
       />
     </div>
   );

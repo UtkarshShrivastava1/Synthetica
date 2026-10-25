@@ -1,0 +1,177 @@
+import React, { useState } from 'react';
+import { X, Download, FileText, Code2, Copy, Check, Sparkles } from 'lucide-react';
+import { ISession, IRawTurn, IAgentReflection } from '../types';
+
+interface ExportModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  session: ISession | null;
+  turns: IRawTurn[];
+  reflections: IAgentReflection[];
+}
+
+export const ExportModal: React.FC<ExportModalProps> = ({
+  isOpen,
+  onClose,
+  session,
+  turns,
+  reflections,
+}) => {
+  const [copied, setCopied] = useState<boolean>(false);
+
+  if (!isOpen || !session) return null;
+
+  const generateMarkdownReport = () => {
+    let md = `# Synthetica Emergence Report: ${session.topic}\n\n`;
+    md += `> **Status:** \`${session.status}\` | **Turns Recorded:** ${turns.length} / ${session.maxTurns}\n`;
+    md += `> **Average Convergence:** ${(session.metrics.avgConvergenceScore * 100).toFixed(1)}%\n`;
+    md += `> **Generated on:** ${new Date().toLocaleString()}\n\n`;
+
+    md += `## 1. Agent Identities & Core Worldviews\n\n`;
+    md += `- **${session.agentConfig.agentA.name}**: ${session.agentConfig.agentA.corePremise}\n`;
+    md += `- **${session.agentConfig.agentB.name}**: ${session.agentConfig.agentB.corePremise}\n\n`;
+
+    md += `---\n\n## 2. Complete Discourse Transcript\n\n`;
+    turns.forEach((t) => {
+      const isAgentA = t.sender === 'agent_a';
+      const name = isAgentA ? session.agentConfig.agentA.name : session.agentConfig.agentB.name;
+      md += `### [Turn #${t.turnIndex + 1}] ${name}\n\n`;
+      md += `> ${t.message.replace(/\n/g, '\n> ')}\n\n`;
+
+      if (t.retrievedMemories && t.retrievedMemories.length > 0) {
+        md += `*Atlas Vector Memories Recalled:*\n`;
+        t.retrievedMemories.forEach((m) => {
+          md += `- [${(m.similarityScore * 100).toFixed(1)}% cosine] "${m.insight}"\n`;
+        });
+        md += `\n`;
+      }
+
+      const matchRef = reflections.find((r) => r.turnIndex === t.turnIndex && r.agentId === t.sender);
+      if (matchRef) {
+        md += `*Metacognitive Reflection pass:*\n`;
+        md += `- **Worldview Shift:** ${matchRef.deltaStance}\n`;
+        md += `- **Formulated Axiom:** ${matchRef.insight}\n`;
+        md += `- **Semantic Resonance Score:** ${(matchRef.convergenceScore * 100).toFixed(1)}%\n\n`;
+      }
+      md += `---\n\n`;
+    });
+
+    return md;
+  };
+
+  const handleDownloadMarkdown = () => {
+    const md = generateMarkdownReport();
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `Synthetica_${session._id.slice(-6)}_Report.md`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleDownloadJSON = () => {
+    const payload = {
+      session,
+      totalTurns: turns.length,
+      turns,
+      reflections,
+      exportedAt: new Date().toISOString(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `Synthetica_${session._id.slice(-6)}_Dataset.json`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleCopyClipboard = () => {
+    const md = generateMarkdownReport();
+    navigator.clipboard.writeText(md);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
+      <div className="bg-[#0D111C] border border-slate-800 rounded-2xl w-full max-w-xl shadow-2xl p-6 flex flex-col gap-5">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
+              <Download className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-white">Export Dialectic Session</h2>
+              <p className="text-xs text-slate-400">Save complete transcripts, vector memories, and telemetry</p>
+            </div>
+          </div>
+          <button onClick={onClose} className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Export Options */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {/* Markdown Research Report */}
+          <div
+            onClick={handleDownloadMarkdown}
+            className="p-4 rounded-xl border border-slate-800 bg-slate-900/60 hover:bg-slate-900 hover:border-cyan-500/50 cursor-pointer transition-all group flex flex-col justify-between gap-3"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-lg bg-cyan-500/10 text-cyan-400 group-hover:bg-cyan-500/20 transition-colors">
+                <FileText className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-xs font-bold text-white">Markdown Report (.md)</h4>
+                <p className="text-[11px] text-slate-400">Full research transcript & analysis</p>
+              </div>
+            </div>
+            <button className="w-full py-1.5 rounded-lg bg-cyan-600/30 text-cyan-300 font-semibold text-xs border border-cyan-500/30 group-hover:bg-cyan-600 group-hover:text-white transition-all flex items-center justify-center gap-1.5">
+              <Download className="w-3.5 h-3.5" />
+              Download .md
+            </button>
+          </div>
+
+          {/* JSON Telemetry Dataset */}
+          <div
+            onClick={handleDownloadJSON}
+            className="p-4 rounded-xl border border-slate-800 bg-slate-900/60 hover:bg-slate-900 hover:border-indigo-500/50 cursor-pointer transition-all group flex flex-col justify-between gap-3"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-400 group-hover:bg-indigo-500/20 transition-colors">
+                <Code2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-xs font-bold text-white">Raw JSON Dataset (.json)</h4>
+                <p className="text-[11px] text-slate-400">Full telemetry, vectors & scores</p>
+              </div>
+            </div>
+            <button className="w-full py-1.5 rounded-lg bg-indigo-600/30 text-indigo-300 font-semibold text-xs border border-indigo-500/30 group-hover:bg-indigo-600 group-hover:text-white transition-all flex items-center justify-center gap-1.5">
+              <Download className="w-3.5 h-3.5" />
+              Download .json
+            </button>
+          </div>
+        </div>
+
+        {/* Copy to Clipboard option */}
+        <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
+          <span className="text-xs text-slate-400">
+            {turns.length} turns recorded in MongoDB Atlas
+          </span>
+          <button
+            onClick={handleCopyClipboard}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors"
+          >
+            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            <span>{copied ? 'Copied to Clipboard!' : 'Copy Markdown Text'}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -134,6 +134,87 @@ sessionRouter.get('/:id', async (req: Request, res: Response) => {
   }
 });
 
+// Extend session turns (continue conversation)
+sessionRouter.post('/:id/extend', async (req: Request, res: Response) => {
+  try {
+    const turnsToAdd = Number(req.body.turnsToAdd) || 6;
+    const session = await DialecticSession.findById(req.params.id);
+    if (!session) {
+      return res.status(404).json({ success: false, error: 'Session not found' });
+    }
+
+    session.maxTurns += turnsToAdd;
+    session.status = 'PAUSED';
+    session.metrics.consecutiveHighScores = 0; // Reset consecutive threshold lock to allow deeper discourse
+    await session.save();
+
+    res.json({ success: true, data: session, message: `Extended session by ${turnsToAdd} turns.` });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Get full exportable package (JSON & Markdown ready)
+sessionRouter.get('/:id/export', async (req: Request, res: Response) => {
+  try {
+    const session = await DialecticSession.findById(req.params.id).lean();
+    if (!session) {
+      return res.status(404).json({ success: false, error: 'Session not found' });
+    }
+
+    const turns = await RawTurn.find({ sessionId: req.params.id }).sort({ turnIndex: 1 }).lean();
+    const reflections = await AgentReflection.find({ sessionId: req.params.id }).sort({ turnIndex: 1 }).select('-embedding').lean();
+
+    // Generate formatted Markdown transcript
+    let markdown = `# Synthetica Research Report: ${session.topic}\n\n`;
+    markdown += `**Session ID:** \`${session._id}\`  \n`;
+    markdown += `**Status:** \`${session.status}\` | **Total Turns:** ${turns.length} / ${session.maxTurns}  \n`;
+    markdown += `**Average Convergence:** ${(session.metrics.avgConvergenceScore * 100).toFixed(1)}%  \n`;
+    markdown += `**Generated:** ${new Date().toISOString()}\n\n`;
+
+    markdown += `## Agents Configuration\n\n`;
+    markdown += `- **Agent A (${session.agentConfig.agentA.name}):** ${session.agentConfig.agentA.corePremise}\n`;
+    markdown += `- **Agent B (${session.agentConfig.agentB.name}):** ${session.agentConfig.agentB.corePremise}\n\n`;
+
+    markdown += `---\n\n## Dialogue Transcript\n\n`;
+    turns.forEach((t) => {
+      const isAgentA = t.sender === 'agent_a';
+      const name = isAgentA ? session.agentConfig.agentA.name : session.agentConfig.agentB.name;
+      markdown += `### Turn #${t.turnIndex + 1} — ${name}\n\n`;
+      markdown += `> ${t.message.replace(/\n/g, '\n> ')}\n\n`;
+
+      if (t.retrievedMemories && t.retrievedMemories.length > 0) {
+        markdown += `*Vector Memories Recalled from Atlas:*\n`;
+        t.retrievedMemories.forEach((m, idx) => {
+          markdown += `  - [${(m.similarityScore * 100).toFixed(1)}% sim] "${m.insight}"\n`;
+        });
+        markdown += `\n`;
+      }
+
+      const matchingRef = reflections.find((r) => r.turnIndex === t.turnIndex && r.agentId === t.sender);
+      if (matchingRef) {
+        markdown += `*Metacognitive Reflection:*\n`;
+        markdown += `- **Stance Shift:** ${matchingRef.deltaStance}\n`;
+        markdown += `- **Insight / Axiom:** ${matchingRef.insight}\n`;
+        markdown += `- **Convergence Score:** ${(matchingRef.convergenceScore * 100).toFixed(1)}%\n\n`;
+      }
+      markdown += `---\n\n`;
+    });
+
+    res.json({
+      success: true,
+      data: {
+        session,
+        turns,
+        reflections,
+        markdown,
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 // Get turns for session
 sessionRouter.get('/:id/turns', async (req: Request, res: Response) => {
   try {
