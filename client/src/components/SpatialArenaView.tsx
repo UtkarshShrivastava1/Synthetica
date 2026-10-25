@@ -23,7 +23,11 @@ import {
   Brain,
   Leaf,
   Dna,
-  Droplets
+  Droplets,
+  Sprout,
+  Mountain,
+  Waves,
+  Sun
 } from 'lucide-react';
 import { FormattedMessage } from './FormattedMessage';
 import { ISession } from '../types';
@@ -94,7 +98,21 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
   // Particles & Floating Notifications
   const particlesRef = useRef<CanvasParticle[]>([]);
 
-  // Agent A Kinematics & Living Vitality State
+  // Terrarium Ambient Spores / Fireflies Drifting Across the Biosphere
+  const ambientSporesRef = useRef<
+    Array<{ x: number; y: number; vx: number; vy: number; radius: number; pulse: number }>
+  >(
+    Array.from({ length: 32 }, () => ({
+      x: Math.random() * 960,
+      y: Math.random() * 640,
+      vx: (Math.random() - 0.5) * 0.22,
+      vy: -0.08 - Math.random() * 0.2,
+      radius: 1.2 + Math.random() * 2.2,
+      pulse: Math.random() * Math.PI * 2,
+    }))
+  );
+
+  // Agent A Kinematics & Living Vitality State (Earthly Organism Kinematics)
   const agentRef = useRef({
     x: 400,
     y: 320,
@@ -102,8 +120,10 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     vy: 0,
     heading: 0, // radians
     targetHeading: 0,
-    maxSpeed: 1.6,
+    maxSpeed: 0.72, // Reduced for natural, measured, realistic earthly locomotion
     currentSpeed: 0, // Starts at zero!
+    targetSpeed: 0,
+    bodySegments: [] as Array<{ x: number; y: number }>, // Articulated swimming/crawling segments
     fovRadius: 230,
     fovAngle: (100 * Math.PI) / 180, // 100 degrees
     sonarRadius: 0,
@@ -160,20 +180,20 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
   const [entities, setEntities] = useState<SpatialEntity[]>([
     {
       id: 'nutrient-alpha',
-      name: 'Harmonic Nutrient Cluster',
+      name: 'Harmonic Spore Pod',
       type: 'nutrient',
       x: 340,
       y: 190,
       radius: 18,
       color: '#10b981', // emerald-500
-      signature: 'Concentrated metabolic biomass. Assimilating restores cellular energy and halts starvation.',
+      signature: 'Concentrated metabolic botanical biomass. Assimilating restores cellular energy and halts starvation.',
       nutritionValue: 45,
       isConsumed: false,
       regrowthTimer: 0,
     },
     {
       id: 'nutrient-beta',
-      name: 'Photonic Flora Spores',
+      name: 'Wild Fern Spore Patch',
       type: 'nutrient',
       x: 580,
       y: 440,
@@ -186,47 +206,47 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     },
     {
       id: 'monolith-alpha',
-      name: 'Monolith of Unity',
+      name: 'Ancient Mossy Megalith',
       type: 'monolith',
       x: 740,
       y: 200,
       radius: 28,
       color: '#06b6d4', // cyan-500
-      signature: 'Pulsating harmonic resonance at 432 Hz; invariant obsidian monolith. Boosts sapience.',
-      inscription: 'All multiplicity dissolves into substrate coherence.',
+      signature: 'Weathered moss-crested granite megalith humming at 432 Hz. Grounds spatial cognition.',
+      inscription: 'All living multiplicity dissolves into substrate coherence.',
     },
     {
       id: 'glyph-quadratic',
-      name: 'Runic Inscription',
+      name: 'Ancient Bedrock Petroglyph',
       type: 'glyph',
       x: 220,
       y: 490,
       radius: 22,
       color: '#eab308', // amber-500
-      signature: 'Mathematical glyph floating in vacuum: $x^2 - 4x + 1 = 0$. Accelerates intelligence.',
+      signature: 'Ancient golden runes inscribed on shale: $x^2 - 4x + 1 = 0$. Accelerates sapience.',
       inscription: '$x^2 - 4x + 1 = 0 \\implies x = 2 \\pm \\sqrt{3}$',
     },
     {
       id: 'anomaly-rift',
-      name: 'Decoherence Singularity',
+      name: 'Volcanic Thermal Vent',
       type: 'anomaly',
       x: 640,
       y: 530,
       radius: 32,
       color: '#f43f5e', // rose-500
-      signature: 'High entropy singularity; inflicts severe physical damage and fear upon proximity.',
-      inscription: 'Decoherence threshold: $\\nabla S > 0$',
+      signature: 'High thermal magma fissure; scorches membrane and triggers acute decoherence alarm.',
+      inscription: 'Thermal flux boundary: $\\nabla T > 0$',
     },
     {
       id: 'beacon-emerald',
-      name: 'Equilibrium Well',
+      name: 'Freshwater Spring Oasis',
       type: 'beacon',
       x: 170,
       y: 150,
       radius: 20,
       color: '#10b981', // emerald-500
-      signature: 'Thermodynamic sanctuary; halts metabolic burn and regenerates cellular health.',
-      inscription: 'Entropy minimum',
+      signature: 'Pristine subterranean spring oasis; restores cellular health and restores calm equilibrium.',
+      inscription: 'Equilibrium sanctuary: $\\Delta S = 0$',
     },
   ]);
   const entitiesRef = useRef<SpatialEntity[]>(entities);
@@ -246,14 +266,14 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       id: 'ax-init',
       turn: 0,
       category: 'awakening',
-      text: 'Awakening state initialized at coordinate $(400, 320)$. Spatial metric is Euclidean with distance $d = \\sqrt{\\Delta x^2 + \\Delta y^2}$. Physical motors are motionless.',
+      text: 'Consciousness boots from damp terrarium humus at coordinate $(400, 320)$. Spatial metric is Euclidean. Organic appendages are at complete rest.',
       timestamp: new Date().toLocaleTimeString(),
     },
   ]);
 
   // Inner stream of monologue
   const [innerMonologue, setInnerMonologue] = useState<string>(
-    'Consciousness boots into zero-dimensional stillness. Position is (400, 320). No velocity vector detected. I am at absolute rest in an unmapped void.'
+    'Consciousness stirs within the fertile soil. Position is (400, 320). Gentle spores drift in the ambient canopy light. Appendages are calm; the world awaits discovery.'
   );
 
   // Reflection in flight
@@ -326,12 +346,14 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     setAwakeningPhase('ACTIVE');
     setAwakeningProgress(100);
     const agent = agentRef.current;
-    agent.currentSpeed = agent.maxSpeed;
+    agent.targetSpeed = agent.maxSpeed;
+    agent.currentSpeed = 0.25; // Gentle organic start
     agent.curiosity = 0.9;
     agent.epistemicHunger = 0.95;
     agent.motorIntent = 'WANDERING';
     agent.vx = Math.cos(agent.heading) * agent.currentSpeed;
     agent.vy = Math.sin(agent.heading) * agent.currentSpeed;
+    agent.bodySegments = Array.from({ length: 6 }, () => ({ x: agent.x, y: agent.y }));
 
     const newAxiomText = 'Inertia broken by epistemic hunger: exploration requires breaking symmetry via momentum vector $\\vec{p} = m \\vec{v}$.';
     setAxioms((prev) => [
@@ -360,6 +382,8 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     agent.vx = 0;
     agent.vy = 0;
     agent.currentSpeed = 0;
+    agent.targetSpeed = 0;
+    agent.bodySegments = [];
     agent.curiosity = 0.2;
     agent.fear = 0.0;
     agent.stability = 0.95;
@@ -466,112 +490,177 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     }
   }, [axioms, controlMode, isReflecting, perceivedEntities, session]);
 
-  // Load Presets
+  // Load Earthly Biome Presets
   const loadPreset = (presetKey: 'awakening' | 'quadratic' | 'labyrinth') => {
     resetToStillness();
     if (presetKey === 'awakening') {
+      // Pristine Glade Biome
       setEntities([
         {
+          id: 'spore-glade-1',
+          name: 'Verdant Spore Pod',
+          type: 'nutrient',
+          x: 480,
+          y: 220,
+          radius: 18,
+          color: '#10b981',
+          signature: 'Botanical flora pod rich in organic sugars and metabolic vitality.',
+          nutritionValue: 45,
+          isConsumed: false,
+          regrowthTimer: 0,
+        },
+        {
+          id: 'spore-glade-2',
+          name: 'Wild Moss Cluster',
+          type: 'nutrient',
+          x: 320,
+          y: 420,
+          radius: 16,
+          color: '#22c55e',
+          signature: 'Damp humus moss patch providing steady nutrition.',
+          nutritionValue: 35,
+          isConsumed: false,
+          regrowthTimer: 0,
+        },
+        {
           id: 'monolith-prime',
-          name: 'The Primordial Monolith',
+          name: 'The Primordial Megalith',
           type: 'monolith',
-          x: 700,
+          x: 720,
           y: 280,
           radius: 32,
           color: '#06b6d4',
-          signature: 'Ancient harmonic emitter. Invariant physical structure in the void.',
+          signature: 'Weathered moss-covered bedrock boulder radiating stable terrestrial resonance.',
           inscription: 'Substrate Invariance: $\\mathcal{U} = \\mathbf{1}$',
+        },
+        {
+          id: 'beacon-spring',
+          name: 'Freshwater Spring Oasis',
+          type: 'beacon',
+          x: 200,
+          y: 200,
+          radius: 22,
+          color: '#38bdf8',
+          signature: 'Clear forest spring with restorative properties.',
         },
       ]);
     } else if (presetKey === 'quadratic') {
+      // Enchanted Steppe Biome
       setEntities([
         {
+          id: 'spore-steppe',
+          name: 'Bioluminescent Fern Cluster',
+          type: 'nutrient',
+          x: 360,
+          y: 210,
+          radius: 18,
+          color: '#10b981',
+          signature: 'Rare high-yield steppe spores that satisfy epistemic and metabolic hunger.',
+          nutritionValue: 50,
+          isConsumed: false,
+          regrowthTimer: 0,
+        },
+        {
           id: 'glyph-1',
-          name: 'The Quadratic Trial',
+          name: 'Steppe Petroglyph Tablet',
           type: 'glyph',
           x: 490,
           y: 320,
           radius: 26,
           color: '#eab308',
-          signature: 'Mathematical boundary equation: $x^2 - 6x + 8 = 0$. Roots resolve survival.',
+          signature: 'Mathematical boundary inscription: $x^2 - 6x + 8 = 0$. Roots resolve survival path.',
           inscription: '$x^2 - 6x + 8 = 0 \\implies x_1 = 4, x_2 = 2$',
         },
         {
           id: 'anomaly-death',
-          name: 'Collapsing Decoherence Wave',
+          name: 'Volcanic Magma Vent',
           type: 'anomaly',
           x: 740,
           y: 350,
-          radius: 40,
+          radius: 36,
           color: '#f43f5e',
-          signature: 'Critical threat! Irreversible purge if boundary is not resolved.',
-          inscription: 'Decoherence Threat: $\\lim_{t \\to 0} V(t) = 0$',
+          signature: 'Scorching lava fissure! Emits severe thermal waves.',
+          inscription: 'Thermal Hazard: $\\lim_{t \\to 0} V(t) = 0$',
         },
         {
           id: 'beacon-safe',
-          name: 'Coherence Well',
+          name: 'Steppe Spring Oasis',
           type: 'beacon',
           x: 180,
           y: 320,
           radius: 22,
           color: '#10b981',
-          signature: 'Safe sanctuary providing metric stabilization.',
+          signature: 'Natural spring providing hydration and cellular protection.',
         },
       ]);
     } else if (presetKey === 'labyrinth') {
+      // Stone Mangrove Biome
       setEntities([
         {
+          id: 'spore-mangrove',
+          name: 'Canopy Spore Pod',
+          type: 'nutrient',
+          x: 280,
+          y: 320,
+          radius: 18,
+          color: '#10b981',
+          signature: 'Forest fruit nourishing the organism amidst stone barriers.',
+          nutritionValue: 45,
+          isConsumed: false,
+          regrowthTimer: 0,
+        },
+        {
           id: 'b1',
-          name: 'Barrier North',
+          name: 'Weathered Stratum Verge',
           type: 'barrier',
           x: 450,
           y: 200,
           radius: 35,
           color: '#64748b',
-          signature: 'Impenetrable quantum wall; reflects sonar rays.',
+          signature: 'Ancient stone stratum wall in the soil.',
         },
         {
           id: 'b2',
-          name: 'Barrier South',
+          name: 'Basalt Rock Verge',
           type: 'barrier',
           x: 450,
           y: 440,
           radius: 35,
           color: '#64748b',
-          signature: 'Impenetrable quantum wall; reflects sonar rays.',
+          signature: 'Impenetrable basalt stratum forming a natural gorge.',
         },
         {
           id: 'm1',
-          name: 'Monolith Core',
+          name: 'Heartwood Megalith',
           type: 'monolith',
           x: 700,
           y: 320,
           radius: 28,
           color: '#06b6d4',
-          signature: 'Deep central monolith shielded behind barrier corridor.',
+          signature: 'Central granite stone nestled deep within the mangrove grove.',
         },
         {
           id: 'g1',
-          name: 'Calculus Glyph',
+          name: 'Fossilized Petroglyph',
           type: 'glyph',
           x: 250,
           y: 480,
           radius: 22,
           color: '#eab308',
-          signature: 'Field equation: $\\nabla \\times \\mathbf{E} = -\\frac{\\partial \\mathbf{B}}{\\partial t}$.',
+          signature: 'Inscribed field equation: $\\nabla \\times \\mathbf{E} = -\\frac{\\partial \\mathbf{B}}{\\partial t}$.',
           inscription: 'Faraday Law of Induction',
         },
       ]);
     }
   };
 
-  // Keyboard navigation for manual piloting
+  // Keyboard navigation for manual piloting (Organic, measured speeds)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (controlMode !== 'manual') return;
       const agent = agentRef.current;
-      const turnSpeed = 0.08;
-      const moveSpeed = 3.2;
+      const turnSpeed = 0.05;
+      const moveSpeed = 1.0;
 
       // Ensure active if user presses movement
       if (awakeningPhaseRef.current !== 'ACTIVE') {
@@ -745,7 +834,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         // F. Evolution Epoch Transitions
         if (agent.sapience >= 25 && agent.epoch === 'PROTO_ORGANISM') {
           agent.epoch = 'FORAGER';
-          agent.maxSpeed = 1.9;
+          agent.maxSpeed = 0.88;
           agent.fovRadius = 260;
           spawnParticles(agent.x, agent.y, 24, '#38bdf8', 'EVOLUTION: FORAGER');
           setInnerMonologue('EVOLUTIONARY LEAP: Neural synapses interconnected. Acquired Epoch 1: Forager. Movement velocity and olfactory scent radius expanded.');
@@ -761,7 +850,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           ]);
         } else if (agent.sapience >= 55 && agent.epoch === 'FORAGER') {
           agent.epoch = 'CARTOGRAPHER';
-          agent.maxSpeed = 2.2;
+          agent.maxSpeed = 1.05;
           agent.fovRadius = 290;
           spawnParticles(agent.x, agent.y, 30, '#a855f7', 'EVOLUTION: CARTOGRAPHER');
           setInnerMonologue('EVOLUTIONARY LEAP: Spatial hypergraph consolidated into persistent memory. Acquired Epoch 2: Cartographer.');
@@ -777,7 +866,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           ]);
         } else if (agent.sapience >= 80 && agent.epoch === 'CARTOGRAPHER') {
           agent.epoch = 'TRANSCENDENT';
-          agent.maxSpeed = 2.5;
+          agent.maxSpeed = 1.25;
           spawnParticles(agent.x, agent.y, 40, '#f59e0b', 'EVOLUTION: TRANSCENDENT');
           setInnerMonologue('EVOLUTIONARY LEAP: The organism transcends biological fragility. Complete synergy between mind and substrate achieved.');
           setAxioms((prev) => [
@@ -955,22 +1044,54 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             }
           }
 
-          // Smooth heading interpolation
+          // Natural Organic Target Speeds based on intent
+          let targetSpeed = 0.62;
+          if (agent.motorIntent === 'FEEDING') targetSpeed = 0.16;
+          else if (agent.motorIntent === 'INSPECTING' || agent.motorIntent === 'ORBITING') targetSpeed = 0.38;
+          else if (agent.motorIntent === 'FORAGING') targetSpeed = 0.72;
+          else if (agent.motorIntent === 'RETREATING') targetSpeed = 0.95;
+          else if (agent.motorIntent === 'SEEKING_SANCTUARY') targetSpeed = 0.78;
+          else targetSpeed = 0.55;
+
+          targetSpeed = Math.min(targetSpeed, agent.maxSpeed);
+
+          // Smooth natural acceleration / deceleration
+          agent.currentSpeed += (targetSpeed - agent.currentSpeed) * 0.05 * speed;
+
+          // Smooth heading interpolation (gentle organic banking)
           let headingDiff = agent.targetHeading - agent.heading;
           while (headingDiff > Math.PI) headingDiff -= Math.PI * 2;
           while (headingDiff < -Math.PI) headingDiff += Math.PI * 2;
-          agent.heading += headingDiff * 0.06;
+          agent.heading += headingDiff * 0.038 * speed;
 
           // Velocity vector
+          const effectiveSpeed = agent.currentSpeed * speed;
           agent.vx = Math.cos(agent.heading) * effectiveSpeed;
           agent.vy = Math.sin(agent.heading) * effectiveSpeed;
         }
 
         // Friction when manual
         if (controlMode === 'manual') {
-          agent.vx *= 0.92;
-          agent.vy *= 0.92;
+          agent.vx *= 0.94;
+          agent.vy *= 0.94;
         }
+
+        // Update articulated trailing body segments for realistic animal locomotion
+        if (!agent.bodySegments || agent.bodySegments.length === 0) {
+          agent.bodySegments = Array.from({ length: 6 }, () => ({ x: agent.x, y: agent.y }));
+        } else {
+          let prevX = agent.x;
+          let prevY = agent.y;
+          agent.bodySegments.forEach((seg) => {
+            const followRate = 0.35;
+            seg.x += (prevX - seg.x) * followRate;
+            seg.y += (prevY - seg.y) * followRate;
+            prevX = seg.x;
+            prevY = seg.y;
+          });
+        }
+
+
 
         // Update position & distance traveled
         const stepDist = Math.hypot(agent.vx, agent.vy);
@@ -1075,17 +1196,55 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         setPerceivedEntities(inFov);
       }
 
-      // 4. DRAW GRAPHICS (Obsidian Cybernetic Canvas)
+      // 4. DRAW GRAPHICS (Earthly Cyber-Terrarium Biosphere)
       ctx.clearRect(0, 0, width, height);
 
-      // Deep Void Background
-      ctx.fillStyle = '#07090E';
+      // Living Terrarium Earth Substrate
+      const terrariumGrad = ctx.createRadialGradient(
+        width / 2,
+        height / 2,
+        60,
+        width / 2,
+        height / 2,
+        Math.hypot(width / 2, height / 2)
+      );
+      terrariumGrad.addColorStop(0, '#0f2418'); // fertile moss forest basin
+      terrariumGrad.addColorStop(0.45, '#0a1710'); // rich dark humus & loam
+      terrariumGrad.addColorStop(0.85, '#07100b'); // deep mineral bedrock
+      terrariumGrad.addColorStop(1, '#040906'); // edge soil
+      ctx.fillStyle = terrariumGrad;
       ctx.fillRect(0, 0, width, height);
 
-      // Grid Lines
-      const gridSize = 40;
+      // Topographical Elevation Contour Isolines (Geographical Elevation Map)
+      ctx.save();
+      const contourSteps = 5;
+      for (let c = 1; c <= contourSteps; c++) {
+        const factor = c / contourSteps;
+        ctx.beginPath();
+        const rx = (width / 2) * factor * 1.08;
+        const ry = (height / 2) * factor * 1.12;
+        const segments = 32;
+        for (let s = 0; s <= segments; s++) {
+          const theta = (s / segments) * Math.PI * 2;
+          const wobble = Math.sin(theta * 3 + c * 1.5) * 16 + Math.cos(theta * 4) * 8;
+          const px = width / 2 + Math.cos(theta) * (rx + wobble);
+          const py = height / 2 + Math.sin(theta) * (ry + wobble);
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = c % 2 === 0 ? 'rgba(52, 211, 153, 0.06)' : 'rgba(217, 119, 6, 0.04)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([5, 8]);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Soft Natural Soil Surveying Grid
+      const gridSize = 48;
       ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(30, 41, 59, 0.45)';
+      ctx.strokeStyle = 'rgba(34, 197, 94, 0.05)';
       ctx.beginPath();
       for (let x = 0; x < width; x += gridSize) {
         ctx.moveTo(x, 0);
@@ -1097,34 +1256,60 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       }
       ctx.stroke();
 
-      // Coordinate Markings
-      ctx.fillStyle = 'rgba(100, 116, 139, 0.35)';
+      // Delicate natural soil survey coordinates
+      ctx.fillStyle = 'rgba(110, 160, 130, 0.25)';
       ctx.font = '9px monospace';
-      for (let x = 80; x < width; x += 160) {
-        ctx.fillText(`X:${x}`, x + 4, 14);
+      for (let x = 96; x < width; x += 192) {
+        ctx.fillText(`GEO:${x}`, x + 4, 15);
       }
-      for (let y = 80; y < height; y += 160) {
-        ctx.fillText(`Y:${y}`, 6, y - 4);
+      for (let y = 96; y < height; y += 192) {
+        ctx.fillText(`ALT:${y}`, 6, y - 4);
       }
 
-      // Perimeter Boundary Ring
-      ctx.strokeStyle = 'rgba(99, 102, 241, 0.3)';
+      // Volumetric Canopy Sunlight Beam from top-left foliage
+      ctx.save();
+      const sunbeam = ctx.createLinearGradient(0, 0, width * 0.75, height * 0.75);
+      sunbeam.addColorStop(0, 'rgba(254, 240, 138, 0.04)');
+      sunbeam.addColorStop(0.4, 'rgba(52, 211, 153, 0.015)');
+      sunbeam.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = sunbeam;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+
+      // Atmospheric Drifting Bio-Spores & Fireflies
+      ambientSporesRef.current.forEach((spore) => {
+        spore.x += spore.vx;
+        spore.y += spore.vy + Math.sin(time * 0.002 + spore.pulse) * 0.15;
+        if (spore.x < 0) spore.x = width;
+        if (spore.x > width) spore.x = 0;
+        if (spore.y < 0) spore.y = height;
+        if (spore.y > height) spore.y = 0;
+
+        const glow = 0.2 + Math.sin(time * 0.003 + spore.pulse) * 0.2;
+        ctx.beginPath();
+        ctx.arc(spore.x, spore.y, spore.radius, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(167, 243, 208, ${glow})`;
+        ctx.fill();
+      });
+
+      // Perimeter Terrarium Boundary Ring (Earthen Stone Verge)
+      ctx.strokeStyle = 'rgba(34, 197, 94, 0.2)';
       ctx.lineWidth = 2;
-      ctx.strokeRect(20, 20, width - 40, height - 40);
+      ctx.strokeRect(16, 16, width - 32, height - 32);
 
-      // Sonar Ping Wave
+      // Sonar Echo Pulse Wave (Biological Sensory Echolocation)
       if (agent.isPinging && agent.sonarRadius > 0) {
         const alpha = Math.max(0, 1 - agent.sonarRadius / 380);
         ctx.save();
         ctx.beginPath();
         ctx.arc(agent.x, agent.y, agent.sonarRadius, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(6, 182, 212, ${alpha * 0.7})`;
+        ctx.strokeStyle = `rgba(52, 211, 153, ${alpha * 0.75})`;
         ctx.lineWidth = 2.5;
         ctx.stroke();
         ctx.restore();
       }
 
-      // Sensory Vision Cone (FOV)
+      // Sensory Vision Cone (FOV - Organic Olfactory & Visual Field)
       ctx.save();
       const startAngle = agent.heading - agent.fovAngle / 2;
       const endAngle = agent.heading + agent.fovAngle / 2;
@@ -1137,9 +1322,9 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         agent.y,
         agent.fovRadius
       );
-      coneGradient.addColorStop(0, 'rgba(6, 182, 212, 0.28)');
-      coneGradient.addColorStop(0.65, 'rgba(6, 182, 212, 0.12)');
-      coneGradient.addColorStop(1, 'rgba(6, 182, 212, 0.0)');
+      coneGradient.addColorStop(0, 'rgba(34, 197, 94, 0.22)');
+      coneGradient.addColorStop(0.65, 'rgba(16, 185, 129, 0.08)');
+      coneGradient.addColorStop(1, 'rgba(16, 185, 129, 0.0)');
 
       ctx.beginPath();
       ctx.moveTo(agent.x, agent.y);
@@ -1149,11 +1334,11 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       ctx.fill();
 
       // Cone boundary arc line
-      ctx.strokeStyle = 'rgba(6, 182, 212, 0.4)';
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.35)';
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      // Radar Sweep line inside cone
+      // Organic radar sensor filament sweep
       const sweepOffset = Math.sin(time * 0.003) * (agent.fovAngle / 2);
       const sweepAngle = agent.heading + sweepOffset;
       ctx.beginPath();
@@ -1162,7 +1347,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         agent.x + Math.cos(sweepAngle) * agent.fovRadius,
         agent.y + Math.sin(sweepAngle) * agent.fovRadius
       );
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+      ctx.strokeStyle = 'rgba(110, 231, 183, 0.6)';
       ctx.lineWidth = 1.5;
       ctx.stroke();
       ctx.restore();
@@ -1208,7 +1393,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           ctx.fillStyle = 'rgba(100, 116, 139, 0.4)';
           ctx.font = '9px monospace';
           ctx.textAlign = 'center';
-          ctx.fillText('??? [Unobserved]', 0, entity.radius + 14);
+          ctx.fillText('??? [Uncharted]', 0, entity.radius + 14);
           ctx.restore();
           return;
         }
@@ -1219,44 +1404,54 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         ctx.fillStyle = entity.color + (inCone ? '33' : '18');
         ctx.fill();
 
-        // Render shapes
+        // Render Realistic Earthly Shapes
         if (entity.type === 'nutrient') {
           if (!entity.isConsumed) {
-            // Active organic nutrient cluster
+            // Active Botanical Spore Pod / Berry Sprout
             const pulse = Math.sin(time * 0.007) * 3;
-            // Glowing bioluminescent aura
-            const nutGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, entity.radius + 8 + pulse);
+            // Chlorophyll glow halo
+            const nutGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, entity.radius + 9 + pulse);
             nutGrad.addColorStop(0, '#86efac');
-            nutGrad.addColorStop(0.5, '#22c55e');
+            nutGrad.addColorStop(0.5, 'rgba(34, 197, 94, 0.6)');
             nutGrad.addColorStop(1, 'rgba(34, 197, 94, 0)');
             ctx.fillStyle = nutGrad;
             ctx.beginPath();
-            ctx.arc(0, 0, entity.radius + 8 + pulse, 0, Math.PI * 2);
+            ctx.arc(0, 0, entity.radius + 9 + pulse, 0, Math.PI * 2);
             ctx.fill();
 
-            // Central organic spore mass
+            // Organic Botanical Core (Sprouting seed cluster)
             ctx.beginPath();
             ctx.arc(0, 0, entity.radius * 0.75, 0, Math.PI * 2);
-            ctx.fillStyle = '#16a34a';
+            ctx.fillStyle = '#15803d';
             ctx.fill();
             ctx.strokeStyle = '#bbf7d0';
             ctx.lineWidth = 1.5;
             ctx.stroke();
 
-            // Orbiting micro-spores
-            const sporeRot = time * 0.003;
-            const sporeCount = 4;
-            for (let i = 0; i < sporeCount; i++) {
-              const ang = sporeRot + (i * Math.PI * 2) / sporeCount;
-              const sx = Math.cos(ang) * (entity.radius + 4);
-              const sy = Math.sin(ang) * (entity.radius + 4);
+            // Three sprouting green leaf petals
+            for (let i = 0; i < 3; i++) {
+              const leafAng = (i * Math.PI * 2) / 3 + Math.sin(time * 0.003) * 0.2;
+              const lx = Math.cos(leafAng) * (entity.radius * 0.9);
+              const ly = Math.sin(leafAng) * (entity.radius * 0.9);
               ctx.beginPath();
-              ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
+              ctx.arc(lx, ly, 4, 0, Math.PI * 2);
               ctx.fillStyle = '#4ade80';
               ctx.fill();
             }
+
+            // Orbiting golden pollen spores
+            const sporeRot = time * 0.003;
+            for (let i = 0; i < 4; i++) {
+              const ang = sporeRot + (i * Math.PI * 2) / 4;
+              const sx = Math.cos(ang) * (entity.radius + 5);
+              const sy = Math.sin(ang) * (entity.radius + 5);
+              ctx.beginPath();
+              ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
+              ctx.fillStyle = '#fde047';
+              ctx.fill();
+            }
           } else {
-            // Dormant / Consumed cluster with regrowth countdown
+            // Dormant Fertile Soil Root Node with regrowth countdown
             ctx.beginPath();
             ctx.arc(0, 0, entity.radius * 0.75, 0, Math.PI * 2);
             ctx.strokeStyle = 'rgba(74, 222, 128, 0.3)';
@@ -1276,33 +1471,57 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             ctx.lineWidth = 2;
             ctx.stroke();
 
-            // Regrowth seconds countdown
+            // Regrowth countdown
             ctx.fillStyle = '#86efac';
             ctx.font = 'bold 9px monospace';
             ctx.textAlign = 'center';
             ctx.fillText(`${Math.ceil(curRegrowth)}s`, 0, 3);
           }
         } else if (entity.type === 'monolith') {
+          // Weathered Mossy Granite Boulder / Megalith
           ctx.beginPath();
-          ctx.moveTo(0, -entity.radius);
-          ctx.lineTo(entity.radius * 0.7, 0);
-          ctx.lineTo(0, entity.radius);
-          ctx.lineTo(-entity.radius * 0.7, 0);
+          const sides = 7;
+          for (let i = 0; i < sides; i++) {
+            const a = (i * Math.PI * 2) / sides;
+            const r = entity.radius * (0.8 + ((i * 17) % 5) * 0.06);
+            const px = Math.cos(a) * r;
+            const py = Math.sin(a) * r;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
           ctx.closePath();
-          ctx.fillStyle = entity.color;
+          // Slate granite gradient
+          const rockGrad = ctx.createLinearGradient(-entity.radius, -entity.radius, entity.radius, entity.radius);
+          rockGrad.addColorStop(0, '#475569');
+          rockGrad.addColorStop(0.7, '#1e293b');
+          rockGrad.addColorStop(1, '#0f172a');
+          ctx.fillStyle = rockGrad;
           ctx.fill();
-          ctx.strokeStyle = '#ffffff';
+          ctx.strokeStyle = '#94a3b8';
           ctx.lineWidth = 1.5;
           ctx.stroke();
+
+          // Moss patch on top edge
+          ctx.beginPath();
+          ctx.arc(0, -entity.radius * 0.45, entity.radius * 0.4, 0, Math.PI);
+          ctx.fillStyle = '#22c55e';
+          ctx.fill();
         } else if (entity.type === 'glyph') {
-          const rot = time * 0.001;
-          ctx.rotate(rot);
-          ctx.strokeRect(-entity.radius * 0.7, -entity.radius * 0.7, entity.radius * 1.4, entity.radius * 1.4);
-          ctx.fillStyle = entity.color;
-          ctx.fillRect(-entity.radius * 0.4, -entity.radius * 0.4, entity.radius * 0.8, entity.radius * 0.8);
-          ctx.rotate(-rot);
+          // Ancient Bedrock Petroglyph Stone Tablet
+          ctx.fillStyle = '#292524'; // Stone slate
+          ctx.fillRect(-entity.radius * 0.8, -entity.radius * 0.8, entity.radius * 1.6, entity.radius * 1.6);
+          ctx.strokeStyle = '#d97706';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(-entity.radius * 0.8, -entity.radius * 0.8, entity.radius * 1.6, entity.radius * 1.6);
+
+          // Glowing inscribed golden runes
+          ctx.fillStyle = '#f59e0b';
+          ctx.font = 'bold 11px serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('𝜙', 0, 4);
         } else if (entity.type === 'anomaly') {
-          const spikes = 8;
+          // Volcanic Thermal Fissure / Magma Vent
+          const spikes = 9;
           ctx.beginPath();
           for (let i = 0; i < spikes * 2; i++) {
             const r = (i % 2 === 0 ? entity.radius : entity.radius * 0.6) + Math.sin(time * 0.01 + i) * 3;
@@ -1313,33 +1532,44 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             else ctx.lineTo(px, py);
           }
           ctx.closePath();
-          ctx.fillStyle = entity.color;
+          const lavaGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, entity.radius);
+          lavaGrad.addColorStop(0, '#fef08a'); // yellow heat
+          lavaGrad.addColorStop(0.4, '#ea580c'); // orange magma
+          lavaGrad.addColorStop(1, '#7f1d1d'); // dark basalt crust
+          ctx.fillStyle = lavaGrad;
           ctx.fill();
-          ctx.strokeStyle = '#f43f5e';
+          ctx.strokeStyle = '#f87171';
           ctx.lineWidth = 2;
           ctx.stroke();
-        } else if (entity.type === 'barrier') {
-          ctx.fillStyle = '#475569';
+        } else if (entity.type === 'beacon') {
+          // Sacred Freshwater Spring Oasis (Restorative Well)
+          const ripple = (time * 0.003) % 1;
+          for (let r = 0; r < 3; r++) {
+            const ripR = (entity.radius * (r + ripple)) / 2;
+            ctx.beginPath();
+            ctx.arc(0, 0, ripR, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(6, 182, 212, ${0.7 - (ripR / (entity.radius * 1.5)) * 0.7})`;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+          ctx.beginPath();
+          ctx.arc(0, 0, entity.radius * 0.6, 0, Math.PI * 2);
+          ctx.fillStyle = '#0284c7';
+          ctx.fill();
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        } else {
+          // Earth Barrier / Timber Stratum
+          ctx.fillStyle = '#44403c';
           ctx.fillRect(-entity.radius, -entity.radius * 0.5, entity.radius * 2, entity.radius);
-          ctx.strokeStyle = '#94a3b8';
+          ctx.strokeStyle = '#78716c';
           ctx.lineWidth = 2;
           ctx.strokeRect(-entity.radius, -entity.radius * 0.5, entity.radius * 2, entity.radius);
-        } else {
-          ctx.beginPath();
-          for (let i = 0; i < 6; i++) {
-            const a = (i * Math.PI) / 3;
-            const px = Math.cos(a) * entity.radius;
-            const py = Math.sin(a) * entity.radius;
-            if (i === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.closePath();
-          ctx.fillStyle = entity.color;
-          ctx.fill();
         }
 
         // Entity Name Tag
-        ctx.fillStyle = inCone ? '#ffffff' : '#94a3b8';
+        ctx.fillStyle = inCone ? '#ffffff' : '#a7f3d0';
         ctx.font = '10px sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(entity.name, 0, entity.radius + 16);
@@ -1357,7 +1587,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               ? 'rgba(34, 197, 94, 0.7)'
               : entity.type === 'anomaly'
               ? 'rgba(244, 63, 94, 0.7)'
-              : 'rgba(6, 182, 212, 0.6)';
+              : 'rgba(52, 211, 153, 0.6)';
           ctx.lineWidth = 1;
           ctx.setLineDash([3, 3]);
           ctx.stroke();
@@ -1365,15 +1595,15 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           // Distance badge
           const midX = (agent.x + entity.x) / 2;
           const midY = (agent.y + entity.y) / 2;
-          ctx.fillStyle = '#0f172a';
+          ctx.fillStyle = '#091510';
           ctx.fillRect(midX - 28, midY - 9, 56, 18);
           ctx.strokeStyle =
             entity.type === 'nutrient'
               ? 'rgba(34, 197, 94, 0.6)'
-              : 'rgba(6, 182, 212, 0.5)';
+              : 'rgba(52, 211, 153, 0.5)';
           ctx.lineWidth = 1;
           ctx.strokeRect(midX - 28, midY - 9, 56, 18);
-          ctx.fillStyle = entity.type === 'nutrient' ? '#4ade80' : '#38bdf8';
+          ctx.fillStyle = entity.type === 'nutrient' ? '#4ade80' : '#6ee7b7';
           ctx.font = '9px monospace';
           ctx.textAlign = 'center';
           ctx.fillText(`${Math.round(dist)}px`, midX, midY + 3);
@@ -1381,17 +1611,17 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         }
       });
 
-      // Draw Pheromone Stigmergy Trail
+      // Draw Pheromone Stigmergy Trail (Natural scent markers on soil)
       agent.pheromones.forEach((ph) => {
         if (ph.opacity > 0.05) {
           ctx.beginPath();
           ctx.arc(ph.x, ph.y, 2.5, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(16, 185, 129, ${ph.opacity * 0.4})`;
+          ctx.fillStyle = `rgba(34, 197, 94, ${ph.opacity * 0.35})`;
           ctx.fill();
         }
       });
 
-      // Olfactory Scent Rays (Hunger Gradient Navigation)
+      // Olfactory Scent Filaments (Hunger Navigation toward Spores)
       if (agent.energy < 60) {
         currentEntities
           .filter((e) => e.type === 'nutrient' && !e.isConsumed)
@@ -1405,7 +1635,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               const midX = (nut.x + agent.x) / 2 + wave;
               const midY = (nut.y + agent.y) / 2 + wave;
               ctx.quadraticCurveTo(midX, midY, agent.x, agent.y);
-              ctx.strokeStyle = `rgba(34, 197, 94, ${Math.max(0.08, (1 - dist / 420) * 0.5)})`;
+              ctx.strokeStyle = `rgba(74, 222, 128, ${Math.max(0.08, (1 - dist / 420) * 0.45)})`;
               ctx.lineWidth = 1.2;
               ctx.setLineDash([4, 6]);
               ctx.stroke();
@@ -1414,7 +1644,31 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           });
       }
 
-      // Draw Agent A (Cyber-Biological Organism)
+      // Draw Articulated Trailing Body Segments (Natural Organism Anatomy)
+      if (agent.bodySegments && agent.bodySegments.length > 0) {
+        ctx.save();
+        for (let i = agent.bodySegments.length - 1; i >= 0; i--) {
+          const seg = agent.bodySegments[i];
+          const segRatio = (agent.bodySegments.length - i) / agent.bodySegments.length;
+          const segRadius = 3 + segRatio * 6.5;
+
+          // Undulating body segment
+          ctx.beginPath();
+          ctx.arc(seg.x, seg.y, segRadius, 0, Math.PI * 2);
+          const segGrad = ctx.createRadialGradient(seg.x, seg.y, 1, seg.x, seg.y, segRadius);
+          segGrad.addColorStop(0, '#a7f3d0');
+          segGrad.addColorStop(0.6, agent.health < 30 ? '#f43f5e' : '#059669');
+          segGrad.addColorStop(1, '#064e3b');
+          ctx.fillStyle = segGrad;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(167, 243, 208, 0.4)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Draw Organism Head
       ctx.save();
 
       // Starvation or critical trauma tremor
@@ -1450,15 +1704,16 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         const pulse = 18 + Math.sin(time * 0.005) * 4;
         ctx.beginPath();
         ctx.arc(0, 0, pulse, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(99, 102, 241, 0.4)';
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.4)';
         ctx.lineWidth = 1;
         ctx.stroke();
       }
 
-      // Outer Membrane Ring (Color adapts to health, hunger, epoch)
+      // Living Membrane Outer Ring (Color adapts to health, hunger, epoch)
+      const membraneBreath = Math.sin(time * 0.005) * 1.5;
       ctx.beginPath();
-      ctx.arc(0, 0, 19, 0, Math.PI * 2);
-      let ringColor = 'rgba(6, 182, 212, 0.7)';
+      ctx.arc(0, 0, 16 + membraneBreath, 0, Math.PI * 2);
+      let ringColor = 'rgba(52, 211, 153, 0.85)';
       if (agent.health < 30) {
         ringColor = 'rgba(244, 63, 94, 0.85)';
       } else if (agent.energy < 30) {
@@ -1467,24 +1722,44 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         ringColor = 'rgba(234, 179, 8, 0.9)';
       }
       ctx.strokeStyle = ringColor;
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Heading arrow pointer
+      // Sensory Eyespot Antennae (Protruding forward in heading direction)
       ctx.rotate(agent.heading);
+      const antennaLen = 16;
+      [-0.35, 0.35].forEach((angle) => {
+        const sway = Math.sin(time * 0.008 + angle) * 0.1;
+        const ax = Math.cos(angle + sway) * (14 + antennaLen);
+        const ay = Math.sin(angle + sway) * (14 + antennaLen);
+        ctx.beginPath();
+        ctx.moveTo(10, Math.sin(angle) * 6);
+        ctx.lineTo(ax, ay);
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Glowing sensory tip
+        ctx.beginPath();
+        ctx.arc(ax, ay, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#6ee7b7';
+        ctx.fill();
+      });
+
+      // Directional Heading Rostrum
       ctx.beginPath();
-      ctx.moveTo(24, 0);
-      ctx.lineTo(13, -6);
-      ctx.lineTo(15, 0);
-      ctx.lineTo(13, 6);
+      ctx.moveTo(18, 0);
+      ctx.lineTo(10, -5);
+      ctx.lineTo(12, 0);
+      ctx.lineTo(10, 5);
       ctx.closePath();
       ctx.fillStyle = ringColor;
       ctx.fill();
 
-      // Inner Biomorphic Core
+      // Inner Biomorphic Core Nucleus
       ctx.beginPath();
-      ctx.arc(0, 0, 11, 0, Math.PI * 2);
-      const agentGradient = ctx.createRadialGradient(0, 0, 2, 0, 0, 11);
+      ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+      const agentGradient = ctx.createRadialGradient(0, 0, 2, 0, 0, 9.5);
       agentGradient.addColorStop(0, '#ffffff');
       if (agent.health < 30) {
         agentGradient.addColorStop(0.5, '#f43f5e');
@@ -1496,8 +1771,8 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         agentGradient.addColorStop(0.5, '#fbbf24');
         agentGradient.addColorStop(1, '#581c87');
       } else {
-        agentGradient.addColorStop(0.5, awakeningPhaseRef.current === 'ACTIVE' ? '#06b6d4' : '#6366f1');
-        agentGradient.addColorStop(1, '#1e1b4b');
+        agentGradient.addColorStop(0.5, awakeningPhaseRef.current === 'ACTIVE' ? '#10b981' : '#059669');
+        agentGradient.addColorStop(1, '#064e3b');
       }
       ctx.fillStyle = agentGradient;
       ctx.fill();
@@ -1508,11 +1783,11 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
       ctx.restore();
 
-      // Label below Agent A with Epoch and Vitality summary
-      ctx.fillStyle = '#e2e8f0';
+      // Label below Organism with Epoch and Vitality summary
+      ctx.fillStyle = '#a7f3d0';
       ctx.font = 'bold 10px monospace';
       ctx.textAlign = 'center';
-      const agentName = session?.agentConfig?.agentA?.name ? session.agentConfig.agentA.name : 'Observer-A';
+      const agentName = session?.agentConfig?.agentA?.name ? session.agentConfig.agentA.name : 'Proto-Organism';
       ctx.fillText(
         `${agentName} [${agent.epoch}] · HP:${Math.round(agent.health)}% E:${Math.round(agent.energy)}%`,
         agent.x,
@@ -1699,10 +1974,10 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
   return (
     <div className="flex flex-col gap-4 w-full">
-      {/* Cyber-Biological Vitality Dashboard */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 rounded-2xl bg-slate-900/90 border border-slate-800 backdrop-blur-xl shadow-xl">
+      {/* Cyber-Biological Vitality Dashboard (Earthly Biosphere Theme) */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 backdrop-blur-xl shadow-2xl">
         {/* 1. Structural Health / Integrity */}
-        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80">
+        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#07110c]/80 border border-emerald-950/60">
           <div
             className={`flex items-center justify-center w-9 h-9 rounded-lg ${
               agentTelemetry.health < 30
@@ -1714,42 +1989,42 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           </div>
           <div className="flex-1">
             <div className="flex items-center justify-between text-xs mb-1">
-              <span className="font-semibold text-slate-300">Membrane Integrity</span>
-              <span className={`font-mono font-bold ${agentTelemetry.health < 30 ? 'text-rose-400' : 'text-slate-200'}`}>
+              <span className="font-semibold text-emerald-100">Membrane Integrity</span>
+              <span className={`font-mono font-bold ${agentTelemetry.health < 30 ? 'text-rose-400' : 'text-emerald-200'}`}>
                 {Math.round(agentTelemetry.health)}%
               </span>
             </div>
-            <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
               <div
                 className={`h-full transition-all duration-300 ${
                   agentTelemetry.health < 30
                     ? 'bg-rose-500 shadow-sm shadow-rose-500'
-                    : 'bg-gradient-to-r from-rose-500 to-pink-500'
+                    : 'bg-gradient-to-r from-rose-500 to-amber-500'
                 }`}
                 style={{ width: `${Math.max(0, Math.min(100, agentTelemetry.health))}%` }}
               />
             </div>
-            <div className="flex justify-between text-[10px] text-slate-500 mt-1 font-mono">
-              <span>{agentTelemetry.health < 30 ? '⚠️ CRITICAL TRAUMA' : 'Stable Substrate'}</span>
-              <span>Sanctuary Well: +7.5/s</span>
+            <div className="flex justify-between text-[10px] text-emerald-600/80 mt-1 font-mono">
+              <span>{agentTelemetry.health < 30 ? '⚠️ CELLULAR TRAUMA' : 'Stable Cellular Wall'}</span>
+              <span>Spring Oasis: +7.5/s</span>
             </div>
           </div>
         </div>
 
         {/* 2. Metabolic Energy / Hunger Pressure */}
-        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80">
+        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#07110c]/80 border border-emerald-950/60">
           <div
             className={`flex items-center justify-center w-9 h-9 rounded-lg ${
               agentTelemetry.energy < 25
                 ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40 animate-bounce'
-                : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
             }`}
           >
             <Leaf className="w-5 h-5 fill-emerald-500/20" />
           </div>
           <div className="flex-1">
             <div className="flex items-center justify-between text-xs mb-1">
-              <span className="font-semibold text-slate-300">Metabolic Energy</span>
+              <span className="font-semibold text-emerald-100">Metabolic Energy</span>
               <span
                 className={`font-mono font-bold ${
                   agentTelemetry.energy < 25 ? 'text-amber-400' : 'text-emerald-400'
@@ -1758,44 +2033,44 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
                 {Math.round(agentTelemetry.energy)}%
               </span>
             </div>
-            <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
               <div
                 className={`h-full transition-all duration-300 ${
                   agentTelemetry.energy < 25
                     ? 'bg-amber-500 shadow-sm shadow-amber-500'
-                    : 'bg-gradient-to-r from-emerald-500 to-teal-400'
+                    : 'bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-300'
                 }`}
                 style={{ width: `${Math.max(0, Math.min(100, agentTelemetry.energy))}%` }}
               />
             </div>
-            <div className="flex justify-between text-[10px] text-slate-500 mt-1 font-mono">
+            <div className="flex justify-between text-[10px] text-emerald-600/80 mt-1 font-mono">
               <span>Hunger: {Math.round(100 - agentTelemetry.energy)}%</span>
-              <span className="text-emerald-400">Consumed: {agentTelemetry.foodsEaten} clusters</span>
+              <span className="text-emerald-400">Harvested: {agentTelemetry.foodsEaten} spores</span>
             </div>
           </div>
         </div>
 
         {/* 3. Sapience / Evolutionary Epoch */}
-        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80">
-          <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-            <Brain className="w-5 h-5 fill-indigo-500/20" />
+        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#07110c]/80 border border-emerald-950/60">
+          <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/25">
+            <Brain className="w-5 h-5 fill-amber-500/20" />
           </div>
           <div className="flex-1">
             <div className="flex items-center justify-between text-xs mb-1">
-              <span className="font-semibold text-slate-300">Sapience & Epoch</span>
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+              <span className="font-semibold text-emerald-100">Sapience & Epoch</span>
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
                 {agentTelemetry.epoch}
               </span>
             </div>
-            <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-indigo-500 via-purple-500 to-cyan-400 transition-all duration-300"
+                className="h-full bg-gradient-to-r from-amber-500 via-emerald-400 to-teal-300 transition-all duration-300"
                 style={{ width: `${Math.max(0, Math.min(100, agentTelemetry.sapience))}%` }}
               />
             </div>
-            <div className="flex justify-between text-[10px] text-slate-500 mt-1 font-mono">
+            <div className="flex justify-between text-[10px] text-emerald-600/80 mt-1 font-mono">
               <span>Cognition: {Math.round(agentTelemetry.sapience)}%</span>
-              <span className="text-cyan-400">
+              <span className="text-amber-300">
                 {agentTelemetry.epoch === 'PROTO_ORGANISM' && 'Next: Forager (25%)'}
                 {agentTelemetry.epoch === 'FORAGER' && 'Next: Cartographer (55%)'}
                 {agentTelemetry.epoch === 'CARTOGRAPHER' && 'Next: Transcendent (80%)'}
@@ -1806,40 +2081,40 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         </div>
       </div>
 
-      {/* Awakening Urge Status Ribbon */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-slate-900/90 border border-indigo-500/30 backdrop-blur-xl shadow-lg">
+      {/* Awakening Urge Status Ribbon (Terrarium Ambience) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#0c1811]/90 border border-emerald-800/40 backdrop-blur-xl shadow-lg">
         <div className="flex items-center gap-3">
-          <div className="flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-500/20 text-indigo-400 border border-indigo-500/40">
+          <div className="flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
             {awakeningPhase === 'ACTIVE' ? (
-              <Flame className="w-4 h-4 text-cyan-400 animate-pulse" />
+              <Sprout className="w-4 h-4 text-emerald-400 animate-pulse" />
             ) : (
-              <Lock className="w-4 h-4 text-slate-400" />
+              <Lock className="w-4 h-4 text-emerald-700" />
             )}
           </div>
           <div className="flex flex-col">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                Awakening State:
+              <span className="text-xs font-bold uppercase tracking-wider text-emerald-100">
+                Biosphere State:
               </span>
               <span
                 className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${
                   awakeningPhase === 'ACTIVE'
-                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                     : awakeningPhase === 'THE_URGE'
                     ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse'
-                    : 'bg-slate-800 text-slate-400'
+                    : 'bg-emerald-950/60 text-emerald-600 border border-emerald-900/40'
                 }`}
               >
-                {awakeningPhase === 'DORMANT' && 'STAGE 0: STILLNESS IN VOID (NO MOTION)'}
-                {awakeningPhase === 'CALIBRATING' && 'STAGE 1: SENSOR CALIBRATION (AT REST)'}
-                {awakeningPhase === 'THE_URGE' && 'STAGE 2: EPISTEMIC HUNGER MOUNTING (THE URGE)'}
-                {awakeningPhase === 'ACTIVE' && 'STAGE 3: SYMMETRY BROKEN / ACTIVE DISCOVERY'}
+                {awakeningPhase === 'DORMANT' && 'STAGE 0: DORMANT IN FERTILE SOIL (AT REST)'}
+                {awakeningPhase === 'CALIBRATING' && 'STAGE 1: ROOT & SENSOR CALIBRATION'}
+                {awakeningPhase === 'THE_URGE' && 'STAGE 2: METABOLIC HUNGER MOUNTING (THE URGE)'}
+                {awakeningPhase === 'ACTIVE' && 'STAGE 3: SYMMETRY BROKEN / ACTIVE BIOSPHERE EXPLORATION'}
               </span>
             </div>
-            <span className="text-[11px] text-slate-400">
+            <span className="text-[11px] text-emerald-500/80">
               {awakeningPhase === 'ACTIVE'
-                ? 'Observer is in active motion, cataloging new entities as visual radar intersects them.'
-                : 'Observer is currently motionless. Epistemic pressure is accumulating until motion is compelled.'}
+                ? 'Organism navigates terrain with measured pace, forages for spores, and catalogs biosphere landmarks.'
+                : 'Organism is dormant in soil. Epistemic and metabolic pressure accumulates until locomotion begins.'}
             </span>
           </div>
         </div>
@@ -1847,13 +2122,13 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         {/* Awakening Urge Progress & Actions */}
         <div className="flex items-center gap-3">
           <div className="flex flex-col w-36 hidden sm:flex">
-            <div className="flex justify-between text-[10px] text-slate-400 mb-0.5 font-mono">
+            <div className="flex justify-between text-[10px] text-emerald-400/80 mb-0.5 font-mono">
               <span>Urge Pressure:</span>
-              <span className="text-cyan-300 font-bold">{awakeningProgress}%</span>
+              <span className="text-emerald-300 font-bold">{awakeningProgress}%</span>
             </div>
-            <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+            <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-indigo-500 via-fuchsia-500 to-cyan-400 transition-all duration-300"
+                className="h-full bg-gradient-to-r from-emerald-600 via-amber-500 to-teal-400 transition-all duration-300"
                 style={{ width: `${awakeningProgress}%` }}
               />
             </div>
@@ -1862,64 +2137,64 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           {awakeningPhase !== 'ACTIVE' ? (
             <button
               onClick={igniteAwakeningUrge}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white text-xs font-bold shadow-md shadow-cyan-500/20 transition-all hover:scale-[1.02]"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all hover:scale-[1.02]"
             >
-              <Flame className="w-3.5 h-3.5" />
-              <span>Ignite Urge to Move</span>
+              <Sprout className="w-3.5 h-3.5" />
+              <span>Awaken Organism</span>
             </button>
           ) : (
             <button
               onClick={resetToStillness}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 border border-slate-700/60 text-xs font-semibold transition-all"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#07110c] hover:bg-emerald-950/60 text-emerald-300 border border-emerald-800/40 text-xs font-semibold transition-all"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset to Stillness</span>
+              <span>Rest in Soil</span>
             </button>
           )}
         </div>
       </div>
 
       {/* Top Tactical Control Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-900/80 border border-slate-800/90 backdrop-blur-xl shadow-lg">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0c1811]/95 border border-emerald-800/40 backdrop-blur-xl shadow-lg">
         {/* Left: Playback & Mode Controls */}
         <div className="flex items-center gap-2">
           <button
             onClick={() => setIsRunning(!isRunning)}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              isRunning ? 'bg-amber-600/30 text-amber-300 border border-amber-500/40' : 'bg-emerald-600 text-white shadow-sm'
+              isRunning ? 'bg-amber-600/20 text-amber-300 border border-amber-500/30' : 'bg-emerald-600 text-white shadow-sm'
             }`}
           >
             {isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{isRunning ? 'Pause Loop' : 'Resume'}</span>
+            <span>{isRunning ? 'Pause Terrarium' : 'Resume Life'}</span>
           </button>
 
           <button
             onClick={triggerSonar}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 text-xs font-semibold transition-all"
-            title="Fire a 360-degree sensory sonar wave across the void (Spacebar)"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-300 border border-emerald-500/30 text-xs font-semibold transition-all"
+            title="Fire an organic echolocation pulse across the terrarium (Spacebar)"
           >
-            <Radio className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Sonar Pulse</span>
+            <Radio className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Echo Pulse</span>
           </button>
 
           <button
             onClick={feedOrganismNow}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold transition-all hover:scale-[1.02]"
-            title="Synthesize and drop an organic nutrient spore directly ahead of the organism"
+            title="Drop fresh botanical flora spore pod directly ahead of the organism"
           >
-            <Leaf className="w-3.5 h-3.5 text-emerald-400" />
+            <Sprout className="w-3.5 h-3.5 text-emerald-400" />
             <span>Feed Spore</span>
           </button>
 
           {/* Speed Selector */}
-          <div className="flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs font-medium">
-            <span className="text-slate-500 px-1 text-[11px]">Speed:</span>
+          <div className="flex items-center bg-[#07110c] p-1 rounded-lg border border-emerald-950 text-xs font-medium">
+            <span className="text-emerald-600/80 px-1 text-[11px]">Pace:</span>
             {[1, 2, 4].map((s) => (
               <button
                 key={s}
                 onClick={() => setSpeed(s)}
                 className={`px-2 py-0.5 rounded text-[11px] ${
-                  speed === s ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-white'
+                  speed === s ? 'bg-emerald-600 text-white font-bold' : 'text-emerald-400/70 hover:text-white'
                 }`}
               >
                 {s}x
@@ -1928,62 +2203,62 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           </div>
 
           {/* Autonomy vs Manual */}
-          <div className="flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs font-medium">
+          <div className="flex items-center bg-[#07110c] p-1 rounded-lg border border-emerald-950 text-xs font-medium">
             <button
               onClick={() => setControlMode('auto')}
               className={`px-2.5 py-1 rounded text-xs font-semibold transition-all ${
-                controlMode === 'auto' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                controlMode === 'auto' ? 'bg-emerald-600 text-white shadow-sm' : 'text-emerald-400/70 hover:text-white'
               }`}
             >
-              Autonomous Instinct
+              Wild Instinct
             </button>
             <button
               onClick={() => setControlMode('manual')}
               className={`px-2.5 py-1 rounded text-xs font-semibold transition-all ${
-                controlMode === 'manual' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                controlMode === 'manual' ? 'bg-emerald-600 text-white shadow-sm' : 'text-emerald-400/70 hover:text-white'
               }`}
             >
-              Manual (WASD)
+              Manual Guide (WASD)
             </button>
           </div>
         </div>
 
         {/* Center: Presets */}
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider hidden xl:inline">
-            Scenarios:
+          <span className="text-[11px] font-semibold text-emerald-500/80 uppercase tracking-wider hidden xl:inline">
+            Biomes:
           </span>
           <button
             onClick={() => loadPreset('awakening')}
-            className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 text-slate-200 text-xs font-medium border border-slate-700/60 transition-all"
+            className="px-2.5 py-1 rounded-lg bg-[#07110c] hover:bg-emerald-950/60 text-emerald-200 text-xs font-medium border border-emerald-800/40 transition-all"
           >
-            Tabula Rasa
+            Pristine Glade
           </button>
           <button
             onClick={() => loadPreset('quadratic')}
             className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-xs font-medium border border-amber-500/30 transition-all"
           >
-            Quadratic Trial
+            Enchanted Steppe
           </button>
           <button
             onClick={() => loadPreset('labyrinth')}
-            className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 text-slate-200 text-xs font-medium border border-slate-700/60 transition-all"
+            className="px-2.5 py-1 rounded-lg bg-[#07110c] hover:bg-emerald-950/60 text-emerald-200 text-xs font-medium border border-emerald-800/40 transition-all"
           >
-            Labyrinth
+            Stone Mangrove
           </button>
         </div>
 
         {/* Right: Oracle Inject Palette */}
-        <div className="flex items-center gap-1.5 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
-          <span className="text-[10px] uppercase font-bold text-slate-400 px-2">Inject:</span>
+        <div className="flex items-center gap-1.5 bg-[#07110c] p-1 rounded-xl border border-emerald-950">
+          <span className="text-[10px] uppercase font-bold text-emerald-500/80 px-2">Seed:</span>
           {[
-            { id: 'inspect', label: 'Pointer', icon: Eye, color: 'text-slate-300' },
-            { id: 'nutrient', label: 'Nutrient', icon: Leaf, color: 'text-emerald-400' },
-            { id: 'monolith', label: 'Monolith', icon: Layers, color: 'text-cyan-400' },
-            { id: 'glyph', label: 'Math Glyph', icon: Sparkles, color: 'text-amber-400' },
-            { id: 'anomaly', label: 'Decoherence', icon: AlertTriangle, color: 'text-rose-400' },
-            { id: 'beacon', label: 'Beacon', icon: Zap, color: 'text-emerald-400' },
-            { id: 'barrier', label: 'Barrier', icon: Shield, color: 'text-slate-400' },
+            { id: 'inspect', label: 'Pointer', icon: Eye, color: 'text-stone-300' },
+            { id: 'nutrient', label: 'Spore Pod', icon: Sprout, color: 'text-emerald-400' },
+            { id: 'monolith', label: 'Megalith', icon: Mountain, color: 'text-teal-400' },
+            { id: 'glyph', label: 'Petroglyph', icon: Sparkles, color: 'text-amber-400' },
+            { id: 'anomaly', label: 'Thermal Vent', icon: Flame, color: 'text-rose-400' },
+            { id: 'beacon', label: 'Spring Oasis', icon: Waves, color: 'text-cyan-400' },
+            { id: 'barrier', label: 'Rock Verge', icon: Shield, color: 'text-stone-400' },
           ].map((tool) => {
             const Icon = tool.icon;
             const active = selectedTool === tool.id;
@@ -1992,9 +2267,9 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
                 key={tool.id}
                 onClick={() => setSelectedTool(tool.id as any)}
                 className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-                  active ? 'bg-indigo-600 text-white font-semibold shadow-sm' : `${tool.color} hover:bg-slate-800/80`
+                  active ? 'bg-emerald-600 text-white font-semibold shadow-sm' : `${tool.color} hover:bg-emerald-950/60`
                 }`}
-                title={`Click map to place ${tool.label}`}
+                title={`Click terrarium to place ${tool.label}`}
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">{tool.label}</span>
@@ -2007,19 +2282,19 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       {/* Main 2D World Workspace: Canvas (Left 8 cols) + Telemetry & Metacognitive Stream (Right 4 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-[640px]">
         {/* 2D Canvas Container */}
-        <div className="lg:col-span-8 flex flex-col rounded-2xl bg-slate-900/60 border border-slate-800/80 overflow-hidden relative shadow-2xl backdrop-blur-xl">
+        <div className="lg:col-span-8 flex flex-col rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 overflow-hidden relative shadow-2xl backdrop-blur-xl">
           {/* Canvas HUD Header Overlay */}
           <div className="absolute top-3 left-4 right-4 z-10 flex items-center justify-between pointer-events-none">
-            <div className="flex items-center gap-2 bg-slate-950/80 border border-slate-800/80 rounded-xl px-3 py-1.5 backdrop-blur-md pointer-events-auto">
-              <Compass className="w-4 h-4 text-cyan-400 animate-spin-slow" />
+            <div className="flex items-center gap-2 bg-[#07110c]/90 border border-emerald-800/40 rounded-xl px-3 py-1.5 backdrop-blur-md pointer-events-auto">
+              <Compass className="w-4 h-4 text-emerald-400 animate-spin-slow" />
               <div className="flex items-center gap-3 text-xs font-mono">
-                <span className="text-slate-400">
-                  POS: <strong className="text-white">({agentTelemetry.x}, {agentTelemetry.y})</strong>
+                <span className="text-emerald-500/80">
+                  POS: <strong className="text-emerald-100">({agentTelemetry.x}, {agentTelemetry.y})</strong>
                 </span>
-                <span className="text-slate-400">
-                  SPEED: <strong className="text-cyan-300">{agentTelemetry.speed} px/f</strong>
+                <span className="text-emerald-500/80">
+                  SPEED: <strong className="text-emerald-300">{agentTelemetry.speed} px/f</strong>
                 </span>
-                <span className="text-slate-400">
+                <span className="text-emerald-500/80">
                   INTENT: <strong className="text-emerald-400">{agentTelemetry.intent}</strong>
                 </span>
               </div>
@@ -2031,7 +2306,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
                 <button
                   onClick={deleteSelectedEntity}
                   className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-xs font-medium backdrop-blur-md transition-all"
-                  title="Remove selected entity from arena"
+                  title="Remove selected entity from terrarium"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Delete Selected</span>
@@ -2054,23 +2329,23 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           </div>
 
           {/* Canvas Bottom Sub-bar: Instructions & Status */}
-          <div className="px-4 py-2 border-t border-slate-800/80 bg-slate-950/80 flex items-center justify-between text-xs text-slate-400">
+          <div className="px-4 py-2 border-t border-emerald-800/40 bg-[#07110c]/95 flex items-center justify-between text-xs text-emerald-400/80">
             <div className="flex items-center gap-2">
               <span
                 className={`w-2 h-2 rounded-full ${
-                  awakeningPhase === 'ACTIVE' ? 'bg-cyan-400 animate-ping' : 'bg-amber-400'
+                  awakeningPhase === 'ACTIVE' ? 'bg-emerald-400 animate-ping' : 'bg-amber-400'
                 }`}
               />
               <span>
                 {awakeningPhase !== 'ACTIVE'
-                  ? 'Observer is dormant at origin. Watch epistemic hunger build or click "Ignite Urge to Move".'
+                  ? 'Organism rests in fertile soil. Watch epistemic hunger build or click "Ignite Vital Urge".'
                   : controlMode === 'auto'
-                  ? 'Agent exploring actively: uncataloged entities are discovered and recorded as they enter the radar cone.'
-                  : 'Manual piloting active: Use [W,A,S,D] or Arrow keys to steer.'}
+                  ? 'Organism foraging actively: uncataloged botanical spores and megaliths recorded into memory.'
+                  : 'Manual guiding active: Use [W,A,S,D] or Arrow keys to steer organism.'}
               </span>
             </div>
-            <div className="text-[11px] font-mono text-slate-400">
-              Discovered: <strong className="text-cyan-300">{discoveredEntityIds.length}</strong> / {entities.length} Entities
+            <div className="text-[11px] font-mono text-emerald-400/80">
+              Discovered: <strong className="text-emerald-300">{discoveredEntityIds.length}</strong> / {entities.length} Biome Entities
             </div>
           </div>
         </div>
@@ -2078,15 +2353,15 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         {/* Right Column: Sensory Telemetry, Metacognition, & Discovered Axioms */}
         <div className="lg:col-span-4 flex flex-col gap-4 min-h-[640px]">
           {/* 1. Internal Awakening & Biological Vitals Card */}
-          <div className="rounded-2xl bg-slate-900/60 border border-slate-800/80 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-3">
-            <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
+          <div className="rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-3">
+            <div className="flex items-center justify-between border-b border-emerald-800/40 pb-2.5">
               <div className="flex items-center gap-2">
-                <Activity className="w-4 h-4 text-cyan-400" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                <Activity className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-100">
                   Organism Telemetry
                 </h3>
               </div>
-              <span className="text-[11px] text-cyan-400 font-mono font-semibold px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/20">
+              <span className="text-[11px] text-emerald-300 font-mono font-semibold px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30">
                 {agentTelemetry.intent}
               </span>
             </div>
@@ -2095,7 +2370,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               {/* Metabolic Hunger & Food Counter */}
               <div>
                 <div className="flex justify-between text-[11px] mb-1">
-                  <span className="flex items-center gap-1.5 text-slate-400">
+                  <span className="flex items-center gap-1.5 text-emerald-400/80">
                     <Leaf className="w-3.5 h-3.5 text-emerald-400" />
                     <span>Metabolic Energy</span>
                   </span>
@@ -2103,7 +2378,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
                     {Math.round(agentTelemetry.energy)}%
                   </span>
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
                   <div
                     className={`h-full transition-all duration-300 ${
                       agentTelemetry.energy < 25 ? 'bg-amber-500' : 'bg-emerald-500'
@@ -2116,7 +2391,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               {/* Membrane Health */}
               <div>
                 <div className="flex justify-between text-[11px] mb-1">
-                  <span className="flex items-center gap-1.5 text-slate-400">
+                  <span className="flex items-center gap-1.5 text-emerald-400/80">
                     <Heart className="w-3.5 h-3.5 text-rose-400" />
                     <span>Membrane Health</span>
                   </span>
@@ -2124,7 +2399,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
                     {Math.round(agentTelemetry.health)}%
                   </span>
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
                   <div
                     className="h-full bg-gradient-to-r from-rose-500 to-pink-500 transition-all duration-300"
                     style={{ width: `${Math.max(0, Math.min(100, agentTelemetry.health))}%` }}
@@ -2135,14 +2410,14 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               {/* Epistemic Curiosity / Hunger Bar */}
               <div>
                 <div className="flex justify-between text-[11px] mb-1">
-                  <span className="text-slate-400">Epistemic Curiosity / Drive</span>
+                  <span className="text-emerald-400/80">Epistemic Curiosity / Drive</span>
                   <span className="font-mono text-cyan-300 font-semibold">
                     {Math.round(agentTelemetry.curiosity * 100)}%
                   </span>
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
                   <div
-                    className="h-full bg-gradient-to-r from-cyan-500 to-indigo-500 transition-all duration-300"
+                    className="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all duration-300"
                     style={{ width: `${Math.round(agentTelemetry.curiosity * 100)}%` }}
                   />
                 </div>
@@ -2151,12 +2426,12 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               {/* Substrate Stability Bar */}
               <div>
                 <div className="flex justify-between text-[11px] mb-1">
-                  <span className="text-slate-400">Substrate Coherence</span>
+                  <span className="text-emerald-400/80">Substrate Coherence</span>
                   <span className="font-mono text-teal-300 font-semibold">
                     {Math.round(agentTelemetry.stability * 100)}%
                   </span>
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
                   <div
                     className="h-full bg-gradient-to-r from-teal-500 to-emerald-400 transition-all duration-300"
                     style={{ width: `${Math.round(agentTelemetry.stability * 100)}%` }}
@@ -2167,12 +2442,12 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               {/* Decoherence Fear Bar */}
               <div>
                 <div className="flex justify-between text-[11px] mb-1">
-                  <span className="text-slate-400">Decoherence Alarm (Fear)</span>
+                  <span className="text-emerald-400/80">Decoherence Alarm (Fear)</span>
                   <span className="font-mono text-amber-300 font-semibold">
                     {Math.round(agentTelemetry.fear * 100)}%
                   </span>
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div className="w-full h-1.5 rounded-full bg-[#07110c] overflow-hidden border border-emerald-950">
                   <div
                     className="h-full bg-gradient-to-r from-amber-500 to-rose-500 transition-all duration-300"
                     style={{ width: `${Math.round(agentTelemetry.fear * 100)}%` }}
@@ -2183,23 +2458,23 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           </div>
 
           {/* 2. Sensory Radar Feed */}
-          <div className="rounded-2xl bg-slate-900/60 border border-slate-800/80 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-2.5 flex-1 max-h-[220px] overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
+          <div className="rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-2.5 flex-1 max-h-[220px] overflow-hidden">
+            <div className="flex items-center justify-between border-b border-emerald-800/40 pb-2">
               <div className="flex items-center gap-2">
-                <Radio className="w-4 h-4 text-cyan-400" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                  Radar Visual Cone ({perceivedEntities.length})
+                <Radio className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-100">
+                  Sensory Visual Cone ({perceivedEntities.length})
                 </h3>
               </div>
-              <span className="text-[10px] text-slate-400 font-mono">
+              <span className="text-[10px] text-emerald-400/70 font-mono">
                 Cataloged: {discoveredEntityIds.length} / {entities.length}
               </span>
             </div>
 
             <div className="overflow-y-auto space-y-2 pr-1 custom-scrollbar flex-1">
               {perceivedEntities.length === 0 ? (
-                <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/60 text-slate-500 text-xs italic text-center">
-                  Void vacuum. No physical entities intersect the visual cone.
+                <div className="p-3 rounded-xl bg-[#06100a]/70 border border-emerald-900/40 text-emerald-500/80 text-xs italic text-center">
+                  Biosphere tranquil. No entities intersect sensory visual cone.
                 </div>
               ) : (
                 perceivedEntities.map(({ entity, distance, bearingDeg, isNewlyDiscovered }) => (
@@ -2208,15 +2483,15 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
                     onClick={() => setSelectedEntityId(entity.id)}
                     className={`p-2.5 rounded-xl border text-xs cursor-pointer transition-all ${
                       entity.id === selectedEntityId
-                        ? 'bg-slate-800/90 border-cyan-500/80 shadow-md'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                        ? 'bg-emerald-950/80 border-emerald-500/80 shadow-md'
+                        : 'bg-[#06100a]/70 border-emerald-900/40 hover:border-emerald-700/60'
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-slate-200">{entity.name}</span>
+                        <span className="font-bold text-emerald-100">{entity.name}</span>
                         {isNewlyDiscovered && (
-                          <span className="px-1 py-0.2 rounded text-[9px] bg-cyan-500/30 text-cyan-300 font-bold border border-cyan-500/40">
+                          <span className="px-1 py-0.2 rounded text-[9px] bg-emerald-500/30 text-emerald-300 font-bold border border-emerald-500/40">
                             NEW
                           </span>
                         )}
@@ -2228,12 +2503,12 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
                         {entity.type.toUpperCase()}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono">
+                    <div className="flex items-center justify-between text-[11px] text-emerald-400/70 font-mono">
                       <span>Dist: {Math.round(distance)}px</span>
                       <span>Bearing: {bearingDeg > 0 ? `+${bearingDeg}` : bearingDeg}°</span>
                     </div>
                     {entity.inscription && (
-                      <div className="mt-1 pt-1 border-t border-slate-800/60 text-[11px] text-cyan-300">
+                      <div className="mt-1 pt-1 border-t border-emerald-900/50 text-[11px] text-emerald-300">
                         <FormattedMessage content={entity.inscription} />
                       </div>
                     )}
@@ -2244,18 +2519,18 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           </div>
 
           {/* 3. Stream of Consciousness & Discovered Axioms */}
-          <div className="rounded-2xl bg-slate-900/60 border border-slate-800/80 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-3 flex-1">
-            <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
+          <div className="rounded-2xl bg-[#0c1811]/90 border border-emerald-800/40 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-3 flex-1">
+            <div className="flex items-center justify-between border-b border-emerald-800/40 pb-2.5">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-fuchsia-400" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                  Awakened Mind Stream
+                <Sparkles className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-100">
+                  Organism Consciousness Stream
                 </h3>
               </div>
               <button
                 onClick={triggerReflection}
                 disabled={isReflecting}
-                className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-gradient-to-r from-indigo-600 to-fuchsia-600 hover:from-indigo-500 hover:to-fuchsia-500 text-white text-xs font-semibold shadow-md shadow-fuchsia-500/20 transition-all disabled:opacity-50"
+                className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-semibold shadow-md shadow-emerald-500/20 transition-all disabled:opacity-50"
               >
                 {isReflecting ? (
                   <span className="animate-spin">⏳</span>
@@ -2267,30 +2542,30 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             </div>
 
             {/* Latest Monologue Quote */}
-            <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 text-xs text-slate-300 italic leading-relaxed border-l-2 border-l-cyan-400">
+            <div className="p-3 rounded-xl bg-[#06100a]/85 border border-emerald-800/60 text-xs text-emerald-100 italic leading-relaxed border-l-2 border-l-emerald-400">
               <FormattedMessage content={`"${innerMonologue}"`} />
             </div>
 
             {/* Formulated Spatial Axioms */}
             <div className="flex flex-col gap-2 flex-1">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Discovered Spatial Axioms ({axioms.length})
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400/80">
+                  Discovered Terrarium Axioms ({axioms.length})
                 </span>
-                <span className="text-[10px] text-cyan-400 font-mono">Auto-Recording Active</span>
+                <span className="text-[10px] text-emerald-400 font-mono">Organic Recording Active</span>
               </div>
               <div className="overflow-y-auto space-y-2 pr-1 custom-scrollbar max-h-[170px]">
                 {axioms.map((ax) => (
                   <div
                     key={ax.id}
-                    className="p-2.5 rounded-xl bg-slate-950/50 border border-slate-800/60 text-xs text-slate-200 flex flex-col gap-1"
+                    className="p-2.5 rounded-xl bg-[#06100a]/60 border border-emerald-900/40 text-xs text-emerald-200 flex flex-col gap-1"
                   >
-                    <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono">
+                    <div className="flex items-center justify-between text-[10px] text-emerald-500/80 font-mono">
                       <span className="flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3 text-cyan-400" />
+                        <CheckCircle2 className="w-3 h-3 text-emerald-400" />
                         <span>Axiom #{ax.turn}</span>
                         {ax.category && (
-                          <span className="px-1 py-0.2 rounded bg-slate-800 text-[9px] text-indigo-300 uppercase">
+                          <span className="px-1 py-0.2 rounded bg-emerald-950/80 text-[9px] text-emerald-300 uppercase border border-emerald-900/40">
                             {ax.category}
                           </span>
                         )}
