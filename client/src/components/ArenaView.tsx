@@ -18,6 +18,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { ISession, IRawTurn, IThinkingState } from '../types';
+import { FormattedMessage } from './FormattedMessage';
 
 interface ArenaViewProps {
   session: ISession | null;
@@ -334,9 +335,10 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                 <span>{new Date(turn.timestamp).toLocaleTimeString()}</span>
               </div>
             </div>
-            <p className="text-[13.5px] leading-relaxed text-fuchsia-100 font-medium italic selection:bg-fuchsia-500/40">
-              "{turn.message}"
-            </p>
+            <FormattedMessage
+              content={turn.message}
+              className="text-[13.5px] text-fuchsia-100 font-medium italic selection:bg-fuchsia-500/40"
+            />
             <div className="mt-2 text-[10px] text-fuchsia-400/70 font-mono">
               &bull; Injected by External Observer into Atlas Vector Memory
             </div>
@@ -418,10 +420,11 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
             </div>
           </div>
 
-          {/* Turn Message Body */}
-          <p className="text-[13.5px] leading-relaxed text-slate-100 whitespace-pre-line font-normal selection:bg-indigo-500/40">
-            {turn.message}
-          </p>
+          {/* Turn Message Body with LaTeX Math Rendering */}
+          <FormattedMessage
+            content={turn.message}
+            className="text-[13.5px] text-slate-100 font-normal selection:bg-indigo-500/40"
+          />
 
           {/* Vector Memory Recall Accordion with Similarity Bars */}
           {hasMemories && (

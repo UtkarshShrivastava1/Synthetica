@@ -16,6 +16,7 @@ import {
   Compass,
 } from 'lucide-react';
 import { ISession, IRawTurn, IAgentReflection } from '../types';
+import { FormattedMessage } from './FormattedMessage';
 
 interface AgentKnowledgeViewProps {
   session: ISession | null;
@@ -194,9 +195,9 @@ export const AgentKnowledgeView: React.FC<AgentKnowledgeViewProps> = ({
               <span className="uppercase tracking-wider">Foundational Awakening Instinct</span>
               <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">Turn 0</span>
             </div>
-            <p className="text-xs text-slate-300 leading-relaxed italic border-l-2 border-slate-700 pl-3">
-              "{activeAgentConfig.corePremise}"
-            </p>
+            <div className="text-xs text-slate-300 leading-relaxed italic border-l-2 border-slate-700 pl-3">
+              <FormattedMessage content={activeAgentConfig.corePremise} />
+            </div>
           </div>
 
           {/* Current Synthesized State Card */}
@@ -207,9 +208,11 @@ export const AgentKnowledgeView: React.FC<AgentKnowledgeViewProps> = ({
                 Turn #{turns.length}
               </span>
             </div>
-            <p className="text-xs text-slate-200 leading-relaxed font-medium border-l-2 border-indigo-500 pl-3">
-              {latestReflection ? latestReflection.deltaStance : 'Awaiting initial discourse turn synthesis...'}
-            </p>
+            <div className="text-xs text-slate-200 leading-relaxed font-medium border-l-2 border-indigo-500 pl-3">
+              <FormattedMessage
+                content={latestReflection ? latestReflection.deltaStance : 'Awaiting initial discourse turn synthesis...'}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -259,12 +262,13 @@ export const AgentKnowledgeView: React.FC<AgentKnowledgeViewProps> = ({
                   </div>
 
                   <h4 className="text-xs font-bold text-white group-hover:text-indigo-200 transition-colors">
-                    "{ref.insight}"
+                    <FormattedMessage content={ref.insight} />
                   </h4>
 
-                  <p className="text-[11px] text-slate-400 leading-relaxed border-l-2 border-slate-700 pl-2">
-                    <strong className="text-slate-300">Stance Shift:</strong> {ref.deltaStance}
-                  </p>
+                  <div className="text-[11px] text-slate-400 leading-relaxed border-l-2 border-slate-700 pl-2">
+                    <strong className="text-slate-300">Stance Shift: </strong>
+                    <FormattedMessage content={ref.deltaStance} className="inline" />
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between text-[10px] text-slate-500 pt-2 border-t border-slate-800/60 font-mono">

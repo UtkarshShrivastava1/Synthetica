@@ -14,6 +14,7 @@ import {
   Award,
 } from 'lucide-react';
 import { IAgentReflection, ISession } from '../types';
+import { FormattedMessage } from './FormattedMessage';
 
 interface MindInspectorProps {
   reflections: IAgentReflection[];
@@ -219,9 +220,9 @@ export const MindInspector: React.FC<MindInspectorProps> = ({
                     <Sparkles className="w-3 h-3 text-cyan-400" />
                     <span>{isGenesis ? 'Expanded Worldview:' : 'Delta Stance Evolution:'}</span>
                   </div>
-                  <p className="text-xs text-slate-100 font-medium bg-slate-950/80 p-2 rounded-lg border border-slate-800/90 leading-relaxed">
-                    "{ref.deltaStance}"
-                  </p>
+                  <div className="text-xs text-slate-100 font-medium bg-slate-950/80 p-2 rounded-lg border border-slate-800/90 leading-relaxed">
+                    <FormattedMessage content={ref.deltaStance} />
+                  </div>
                 </div>
 
                 {/* Insight Gained */}
@@ -230,9 +231,9 @@ export const MindInspector: React.FC<MindInspectorProps> = ({
                     <Lightbulb className="w-3 h-3 text-amber-400" />
                     <span>{isGenesis ? 'Discovered Axiom / Concept:' : 'Conceded Argument / Axiom:'}</span>
                   </div>
-                  <p className="text-[11.5px] text-slate-300 italic pl-2.5 border-l-2 border-indigo-500/70 leading-relaxed">
-                    {ref.insight}
-                  </p>
+                  <div className="text-[11.5px] text-slate-300 italic pl-2.5 border-l-2 border-indigo-500/70 leading-relaxed">
+                    <FormattedMessage content={ref.insight} />
+                  </div>
                 </div>
               </div>
             );
