@@ -7,16 +7,16 @@ import numpy as np
 from typing import List, Dict, Any, Optional
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(override=True)
 
 logger = logging.getLogger("synthetica.gemini_service")
 logging.basicConfig(level=logging.INFO)
 
 # Configuration from environment
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-DELIBERATION_MODEL = os.getenv("GEMINI_DELIBERATION_MODEL", "gemini-2.5-pro")
-REFLECTION_MODEL = os.getenv("GEMINI_REFLECTION_MODEL", "gemini-2.5-flash")
-EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", "text-embedding-004")
+DELIBERATION_MODEL = os.getenv("GEMINI_DELIBERATION_MODEL", "gemini-3-flash-preview")
+REFLECTION_MODEL = os.getenv("GEMINI_REFLECTION_MODEL", "gemini-3-flash-preview")
+EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001")
 
 client = None
 if GEMINI_API_KEY:
@@ -65,19 +65,24 @@ def _is_blind_awakening_mode(core_premise: str, recent_turns: List[Dict[str, str
 
 
 async def generate_embedding(text: str) -> List[float]:
-    """Generates a 768-dimensional embedding vector for the given text."""
+    """Generates an embedding vector for the given text using Gemini Embeddings API."""
     if client:
-        try:
-            response = client.models.embed_content(
-                model=EMBEDDING_MODEL,
-                contents=text,
-            )
-            if hasattr(response, 'embedding') and hasattr(response.embedding, 'values'):
-                return list(response.embedding.values)
-            if hasattr(response, 'embeddings') and len(response.embeddings) > 0:
-                return list(response.embeddings[0].values)
-        except Exception as e:
-            logger.error(f"Error calling Gemini Embedding API ({EMBEDDING_MODEL}): {e}. Using deterministic fallback.")
+        embed_models = [EMBEDDING_MODEL, "gemini-embedding-001", "gemini-embedding-2-preview"]
+        for m in embed_models:
+            try:
+                response = client.models.embed_content(
+                    model=m,
+                    contents=text,
+                )
+                if hasattr(response, 'embeddings') and response.embeddings:
+                    first = response.embeddings[0]
+                    return list(first.values) if hasattr(first, 'values') else list(first)
+                if hasattr(response, 'embedding') and response.embedding:
+                    emb = response.embedding
+                    return list(emb.values) if hasattr(emb, 'values') else list(emb)
+            except Exception as e:
+                logger.warning(f"Embedding with {m} failed: {e}. Trying next...")
+        logger.error("All Gemini embedding models failed. Using deterministic fallback.")
     
     return _generate_mock_embedding(text)
 
@@ -180,7 +185,7 @@ Directives:
 Output: Provide only your direct dialectical response."""
 
     if client:
-        models_to_try = [DELIBERATION_MODEL, "gemini-2.5-flash", "gemini-1.5-pro", "gemini-1.5-flash"]
+        models_to_try = [DELIBERATION_MODEL, "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"]
         for model_name in models_to_try:
             try:
                 response = client.models.generate_content(
@@ -191,11 +196,7 @@ Output: Provide only your direct dialectical response."""
                     return response.text.strip()
             except Exception as e:
                 err_msg = str(e)
-                logger.warning(f"Deliberation with {model_name} failed: {err_msg}. Trying fallback...")
-                if "API_KEY_INVALID" in err_msg or "400 INVALID_ARGUMENT" in err_msg:
-                    logger.warning("Configured GEMINI_API_KEY is invalid. Disabling remote client to use fast dynamic emergent simulation engine.")
-                    client = None
-                    break
+                logger.warning(f"Deliberation with {model_name} failed: {err_msg}. Trying fallback model...")
 
     # Determine true turn index
     turn_idx = turn_index if turn_index is not None else (len(recent_turns) if recent_turns else 0)
@@ -431,7 +432,7 @@ Respond ONLY with a valid JSON object matching this schema:
 }}"""
 
     if client:
-        models_to_try = [REFLECTION_MODEL, "gemini-2.5-flash", "gemini-1.5-flash", "gemini-2.5-pro"]
+        models_to_try = [REFLECTION_MODEL, "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"]
         for model_name in models_to_try:
             try:
                 response = client.models.generate_content(
@@ -451,10 +452,7 @@ Respond ONLY with a valid JSON object matching this schema:
                     }
             except Exception as e:
                 err_msg = str(e)
-                logger.warning(f"Reflection with {model_name} failed: {err_msg}. Trying fallback...")
-                if "API_KEY_INVALID" in err_msg or "400 INVALID_ARGUMENT" in err_msg:
-                    client = None
-                    break
+                logger.warning(f"Reflection with {model_name} failed: {err_msg}. Trying fallback model...")
 
     # Progressive simulation reflection
     if is_blind_awakening:
