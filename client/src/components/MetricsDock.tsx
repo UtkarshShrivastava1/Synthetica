@@ -40,6 +40,11 @@ export const MetricsDock: React.FC<MetricsDockProps> = ({
       : 0
   );
 
+  const isGenesis =
+    session?.topic.toLowerCase().includes('genesis') ||
+    session?.topic.toLowerCase().includes('first contact') ||
+    session?.agentConfig?.agentA?.name.toLowerCase().includes('mind');
+
   return (
     <div className="bg-[#0B0F19]/90 border border-slate-800/80 rounded-2xl p-4 shadow-2xl flex flex-col lg:flex-row items-center gap-6">
       {/* Telemetry Stat Cards */}
@@ -91,7 +96,9 @@ export const MetricsDock: React.FC<MetricsDockProps> = ({
           <div className="flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-indigo-400" />
             <span className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-              Dialectic Convergence Trajectory (Consensus Threshold &ge; 85%)
+              {isGenesis
+                ? 'Emergent Mutual Resonance Trajectory (Axiom Coherence ≥ 85%)'
+                : 'Dialectic Convergence Trajectory (Consensus Threshold ≥ 85%)'}
             </span>
           </div>
           <span className="text-[11px] text-slate-400">
