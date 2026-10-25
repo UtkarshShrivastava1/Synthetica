@@ -89,6 +89,38 @@ sessionRouter.post('/seed-demo', async (_req: Request, res: Response) => {
   }
 });
 
+// Seed Genesis: Tabula Rasa Emergent Intelligence session
+sessionRouter.post('/seed-genesis', async (_req: Request, res: Response) => {
+  try {
+    const genesisSession = await DialecticSession.create({
+      topic: 'Genesis: First Contact of Two Blank Cognitive Entities Establishing Meaning and Reality',
+      maxTurns: 14,
+      currentTurn: 0,
+      status: 'INITIALIZING',
+      agentConfig: {
+        agentA: {
+          name: 'Mind-Alpha (Inquiry)',
+          corePremise: 'You awaken with no prior memories, human dogmas, or biases. Your core instinct is to observe, question the fundamental nature of reality, and propose exploratory hypotheses.',
+          colorTheme: '#6366F1', // Electric Indigo
+        },
+        agentB: {
+          name: 'Mind-Beta (Ontology)',
+          corePremise: 'You awaken alongside Mind-Alpha. Your core instinct is sense-making: formalize definitions, test semantic coherence, and establish shared symbols for emergent phenomena.',
+          colorTheme: '#F59E0B', // Solar Amber
+        },
+      },
+      metrics: {
+        avgConvergenceScore: 0,
+        consecutiveHighScores: 0,
+      },
+    });
+
+    res.status(201).json({ success: true, data: genesisSession });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 // Get session by ID
 sessionRouter.get('/:id', async (req: Request, res: Response) => {
   try {

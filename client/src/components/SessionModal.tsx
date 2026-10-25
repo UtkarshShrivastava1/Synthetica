@@ -17,6 +17,21 @@ interface SessionModalProps {
 
 const PRESETS = [
   {
+    title: '✨ Genesis: Tabula Rasa',
+    topic: 'Genesis: First Contact of Two Blank Cognitive Entities Establishing Meaning and Reality',
+    agentA: {
+      name: 'Mind-Alpha (Inquiry)',
+      corePremise: 'You awaken with no prior memories, human dogmas, or biases. Your core instinct is to observe, question the fundamental nature of reality, and propose exploratory hypotheses.',
+      colorTheme: '#6366F1',
+    },
+    agentB: {
+      name: 'Mind-Beta (Ontology)',
+      corePremise: 'You awaken alongside Mind-Alpha. Your core instinct is sense-making: formalize definitions, test semantic coherence, and establish shared symbols for emergent phenomena.',
+      colorTheme: '#F59E0B',
+    },
+    maxTurns: 14,
+  },
+  {
     title: 'Monoliths vs Microservices',
     topic: 'Monoliths vs Microservices for Early Stage Engineering Velocity',
     agentA: {
