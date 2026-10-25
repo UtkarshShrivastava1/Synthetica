@@ -59,6 +59,7 @@ async def api_deliberate(request: DeliberateRequest):
             core_premise=request.core_premise,
             retrieved_memories=request.retrieved_memories,
             recent_turns=recent_turns_dict,
+            turn_index=request.turn_index,
         )
         return DeliberateResponse(response=response_text)
     except Exception as e:

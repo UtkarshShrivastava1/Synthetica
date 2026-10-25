@@ -169,11 +169,12 @@ export class DialecticOrchestrator {
       const recipientId = isAgentA ? 'agent_b' : 'agent_a';
       const speakerConfig = isAgentA ? session.agentConfig.agentA : session.agentConfig.agentB;
 
-      // 1. Fetch recent dialogue window (last 6 turns)
+      // 1. Fetch recent dialogue window (latest 6 turns, in chronological order)
       const recentTurnsDb = await RawTurn.find({ sessionId })
-        .sort({ turnIndex: 1 })
+        .sort({ turnIndex: -1 })
         .limit(6)
         .lean();
+      recentTurnsDb.reverse(); // restore chronological order
 
       const lastTurn = recentTurnsDb.length > 0 ? recentTurnsDb[recentTurnsDb.length - 1] : null;
       const counterpartLastMessage = lastTurn ? lastTurn.message : session.topic;
@@ -220,7 +221,8 @@ export class DialecticOrchestrator {
         speakerId,
         speakerConfig.corePremise,
         memoryInsights,
-        recentTurnsPayload
+        recentTurnsPayload,
+        turnIndex
       );
 
       // Save raw turn to DB

@@ -42,7 +42,8 @@ export class AiWorkerClient {
     agentId: 'agent_a' | 'agent_b',
     corePremise: string,
     retrievedMemories: string[],
-    recentTurns: IRecentTurnPayload[]
+    recentTurns: IRecentTurnPayload[],
+    turnIndex?: number
   ): Promise<string> {
     try {
       const response = await client.post<{ response: string }>('/api/deliberate', {
@@ -50,6 +51,7 @@ export class AiWorkerClient {
         core_premise: corePremise,
         retrieved_memories: retrievedMemories,
         recent_turns: recentTurns,
+        turn_index: turnIndex,
       });
       return response.data.response;
     } catch (error: any) {
