@@ -230,7 +230,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
             <input
               type="number"
               min={4}
-              max={30}
+              max={100}
               value={maxTurns}
               onChange={(e) => setMaxTurns(parseInt(e.target.value, 10))}
               required
