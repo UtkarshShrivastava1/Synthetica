@@ -15,7 +15,10 @@ import {
   Shield,
   Zap,
   Activity,
-  Maximize2
+  Flame,
+  HelpCircle,
+  CheckCircle2,
+  Lock
 } from 'lucide-react';
 import { FormattedMessage } from './FormattedMessage';
 import { ISession } from '../types';
@@ -30,7 +33,6 @@ export interface SpatialEntity {
   color: string;
   signature: string;
   inscription?: string;
-  inspected?: boolean;
 }
 
 interface SpatialAxiom {
@@ -38,11 +40,14 @@ interface SpatialAxiom {
   turn: number;
   text: string;
   timestamp: string;
+  category?: 'awakening' | 'discovery' | 'motion' | 'inference';
 }
 
 interface SpatialArenaViewProps {
   session: ISession | null;
 }
+
+export type AwakeningPhase = 'DORMANT' | 'CALIBRATING' | 'THE_URGE' | 'ACTIVE';
 
 export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -54,6 +59,13 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
   const [selectedTool, setSelectedTool] = useState<'inspect' | 'monolith' | 'glyph' | 'anomaly' | 'beacon' | 'barrier'>('inspect');
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
 
+  // Awakening State Machine
+  const [awakeningPhase, setAwakeningPhase] = useState<AwakeningPhase>('DORMANT');
+  const [awakeningProgress, setAwakeningProgress] = useState<number>(0); // 0 to 100%
+
+  // Discovered Entities Memory (Fog of Ignorance)
+  const [discoveredEntityIds, setDiscoveredEntityIds] = useState<string[]>([]);
+
   // Agent A Kinematics & Awakening State
   const agentRef = useRef({
     x: 400,
@@ -62,17 +74,22 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     vy: 0,
     heading: 0, // radians
     targetHeading: 0,
-    speed: 1.4,
-    fovRadius: 220,
+    maxSpeed: 1.4,
+    currentSpeed: 0, // Starts at zero!
+    fovRadius: 230,
     fovAngle: (100 * Math.PI) / 180, // 100 degrees
     sonarRadius: 0,
     isPinging: false,
-    curiosity: 0.85,
-    fear: 0.08,
-    stability: 0.92,
-    motorIntent: 'WANDERING' as 'WANDERING' | 'APPROACHING' | 'ORBITING' | 'RETREATING' | 'INSPECTING',
+    curiosity: 0.2, // Starts low, builds up with the urge!
+    fear: 0.0,
+    stability: 0.95,
+    epistemicHunger: 0.1, // Drive to move
+    motorIntent: 'STATIONARY' as 'STATIONARY' | 'AWAKENING' | 'WANDERING' | 'APPROACHING' | 'ORBITING' | 'RETREATING' | 'INSPECTING',
     targetCoords: null as { x: number; y: number } | null,
     targetEntityId: null as string | null,
+    distanceTraveled: 0,
+    lastAxiomDistance: 0,
+    lastAutonomousReflectTime: 0,
   });
 
   // UI state for reactive HUD
@@ -80,10 +97,12 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     x: 400,
     y: 320,
     headingDeg: 0,
-    curiosity: 0.85,
-    fear: 0.08,
-    stability: 0.92,
-    intent: 'WANDERING',
+    curiosity: 0.2,
+    fear: 0.0,
+    stability: 0.95,
+    epistemicHunger: 0.1,
+    intent: 'STATIONARY',
+    speed: 0,
   });
 
   // Entities in the 2D world
@@ -92,8 +111,8 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       id: 'monolith-alpha',
       name: 'Monolith of Unity',
       type: 'monolith',
-      x: 720,
-      y: 220,
+      x: 740,
+      y: 200,
       radius: 28,
       color: '#06b6d4', // cyan-500
       signature: 'Pulsating harmonic resonance at 432 Hz; invariant obsidian monolith.',
@@ -103,8 +122,8 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       id: 'glyph-quadratic',
       name: 'Runic Inscription',
       type: 'glyph',
-      x: 240,
-      y: 480,
+      x: 220,
+      y: 490,
       radius: 22,
       color: '#eab308', // amber-500
       signature: 'Mathematical glyph floating in vacuum: $x^2 - 4x + 1 = 0$.',
@@ -114,8 +133,8 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       id: 'anomaly-rift',
       name: 'Decoherence Singularity',
       type: 'anomaly',
-      x: 620,
-      y: 520,
+      x: 640,
+      y: 530,
       radius: 32,
       color: '#f43f5e', // rose-500
       signature: 'High entropy fluctuation; unstable vacuum boundary causing dread.',
@@ -125,8 +144,8 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       id: 'beacon-emerald',
       name: 'Equilibrium Well',
       type: 'beacon',
-      x: 180,
-      y: 160,
+      x: 170,
+      y: 150,
       radius: 20,
       color: '#10b981', // emerald-500
       signature: 'Steady thermodynamic anchor; replenishes sensory stability.',
@@ -134,26 +153,28 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     },
   ]);
 
-  // Detected entities inside sensory FOV
+  // Detected entities inside sensory FOV right now
   const [perceivedEntities, setPerceivedEntities] = useState<Array<{
     entity: SpatialEntity;
     distance: number;
     bearingDeg: number;
+    isNewlyDiscovered?: boolean;
   }>>([]);
 
   // Axioms formulated by Agent A
   const [axioms, setAxioms] = useState<SpatialAxiom[]>([
     {
-      id: 'ax-0',
+      id: 'ax-init',
       turn: 0,
-      text: 'Awakening verified at origin. Spatial metric is Euclidean with distance $d = \\sqrt{\\Delta x^2 + \\Delta y^2}$.',
-      timestamp: '00:00:01',
+      category: 'awakening',
+      text: 'Awakening state initialized at coordinate $(400, 320)$. Spatial metric is Euclidean with distance $d = \\sqrt{\\Delta x^2 + \\Delta y^2}$. Physical motors are motionless.',
+      timestamp: new Date().toLocaleTimeString(),
     },
   ]);
 
   // Inner stream of monologue
   const [innerMonologue, setInnerMonologue] = useState<string>(
-    'Sensory radar engaged. I perceive unconfigured space stretching across all orthogonal directions. A distant harmonic pulse beckons from bearing +34°.'
+    'Consciousness boots into zero-dimensional stillness. Position is (400, 320). No velocity vector detected. I am at absolute rest in an unmapped void.'
   );
 
   // Reflection in flight
@@ -166,6 +187,55 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
   const triggerSonar = () => {
     agentRef.current.sonarRadius = 10;
     agentRef.current.isPinging = true;
+  };
+
+  // Ignite Awakening Urge immediately (break stillness)
+  const igniteAwakeningUrge = () => {
+    setAwakeningPhase('ACTIVE');
+    setAwakeningProgress(100);
+    const agent = agentRef.current;
+    agent.currentSpeed = agent.maxSpeed;
+    agent.curiosity = 0.9;
+    agent.epistemicHunger = 0.95;
+    agent.motorIntent = 'WANDERING';
+    agent.vx = Math.cos(agent.heading) * agent.currentSpeed;
+    agent.vy = Math.sin(agent.heading) * agent.currentSpeed;
+
+    const newAxiomText = 'Inertia broken by epistemic hunger: exploration requires breaking symmetry via momentum vector $\\vec{p} = m \\vec{v}$.';
+    setAxioms((prev) => [
+      {
+        id: `ax-${Date.now()}`,
+        turn: prev.length,
+        category: 'motion',
+        text: newAxiomText,
+        timestamp: new Date().toLocaleTimeString(),
+      },
+      ...prev,
+    ]);
+
+    setInnerMonologue('Epistemic hunger breached critical threshold! Symmetrical rest abandoned. Applying physical thrust forward to map the boundary.');
+  };
+
+  // Reset to Complete Stillness (Dormant State)
+  const resetToStillness = () => {
+    setAwakeningPhase('DORMANT');
+    setAwakeningProgress(0);
+    const agent = agentRef.current;
+    agent.x = 400;
+    agent.y = 320;
+    agent.vx = 0;
+    agent.vy = 0;
+    agent.currentSpeed = 0;
+    agent.curiosity = 0.2;
+    agent.fear = 0.0;
+    agent.stability = 0.95;
+    agent.epistemicHunger = 0.1;
+    agent.motorIntent = 'STATIONARY';
+    agent.distanceTraveled = 0;
+    agent.lastAxiomDistance = 0;
+    setDiscoveredEntityIds([]);
+
+    setInnerMonologue('Motor thrust cancelled. Entity brought to zero momentum. Symmetrical stillness restored.');
   };
 
   // Deep Reflection Call to Gemini / AI Worker
@@ -212,6 +282,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             {
               id: `ax-${Date.now()}`,
               turn: prev.length,
+              category: 'inference',
               text: new_axiom,
               timestamp: new Date().toLocaleTimeString(),
             },
@@ -227,7 +298,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         }
 
         // Apply action intent if autonomous
-        if (recommended_action && controlMode === 'auto') {
+        if (recommended_action && controlMode === 'auto' && awakeningPhase === 'ACTIVE') {
           if (recommended_action.action === 'APPROACH' && perceivedEntities.length > 0) {
             const target = perceivedEntities[0].entity;
             agent.motorIntent = 'APPROACHING';
@@ -235,7 +306,6 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             agent.targetCoords = { x: target.x, y: target.y };
           } else if (recommended_action.action === 'RETREAT') {
             agent.motorIntent = 'RETREATING';
-            // Veers 180 degrees away
             agent.targetHeading = (agent.heading + Math.PI) % (Math.PI * 2);
           }
         }
@@ -245,22 +315,18 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     } finally {
       setIsReflecting(false);
     }
-  }, [axioms, controlMode, isReflecting, perceivedEntities, session]);
+  }, [axioms, controlMode, isReflecting, perceivedEntities, session, awakeningPhase]);
 
   // Load Presets
   const loadPreset = (presetKey: 'awakening' | 'quadratic' | 'labyrinth') => {
+    resetToStillness();
     if (presetKey === 'awakening') {
-      agentRef.current.x = 400;
-      agentRef.current.y = 300;
-      agentRef.current.curiosity = 0.9;
-      agentRef.current.fear = 0.05;
-      agentRef.current.stability = 0.95;
       setEntities([
         {
           id: 'monolith-prime',
           name: 'The Primordial Monolith',
           type: 'monolith',
-          x: 680,
+          x: 700,
           y: 280,
           radius: 32,
           color: '#06b6d4',
@@ -268,17 +334,14 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           inscription: 'Substrate Invariance: $\\mathcal{U} = \\mathbf{1}$',
         },
       ]);
-      setInnerMonologue('Awakened in a silent vacuum. A towering beacon of light shines in the distance.');
     } else if (presetKey === 'quadratic') {
-      agentRef.current.x = 350;
-      agentRef.current.y = 350;
       setEntities([
         {
           id: 'glyph-1',
           name: 'The Quadratic Trial',
           type: 'glyph',
-          x: 480,
-          y: 350,
+          x: 490,
+          y: 320,
           radius: 26,
           color: '#eab308',
           signature: 'Mathematical boundary equation: $x^2 - 6x + 8 = 0$. Roots resolve survival.',
@@ -300,16 +363,13 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           name: 'Coherence Well',
           type: 'beacon',
           x: 180,
-          y: 350,
+          y: 320,
           radius: 22,
           color: '#10b981',
           signature: 'Safe sanctuary providing metric stabilization.',
         },
       ]);
-      setInnerMonologue('Existential threat detected! A mathematical cipher blocks the path to safety.');
     } else if (presetKey === 'labyrinth') {
-      agentRef.current.x = 200;
-      agentRef.current.y = 200;
       setEntities([
         {
           id: 'b1',
@@ -326,7 +386,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           name: 'Barrier South',
           type: 'barrier',
           x: 450,
-          y: 450,
+          y: 440,
           radius: 35,
           color: '#64748b',
           signature: 'Impenetrable quantum wall; reflects sonar rays.',
@@ -353,7 +413,6 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           inscription: 'Faraday Law of Induction',
         },
       ]);
-      setInnerMonologue('Entering a structured architectural sector. Navigation requires spatial detour.');
     }
   };
 
@@ -364,6 +423,11 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       const agent = agentRef.current;
       const turnSpeed = 0.08;
       const moveSpeed = 3.2;
+
+      // Ensure active if user presses movement
+      if (awakeningPhase !== 'ACTIVE') {
+        igniteAwakeningUrge();
+      }
 
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
         agent.heading -= turnSpeed;
@@ -388,7 +452,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [controlMode]);
+  }, [controlMode, awakeningPhase]);
 
   // Main 60 FPS Render & Kinematics Loop
   useEffect(() => {
@@ -399,7 +463,8 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
     let animationFrameId: number;
     let lastTime = performance.now();
-    let reflectionCooldown = 0;
+    let telemetryCooldown = 0;
+    let awakeningTimer = 0;
 
     const render = (time: number) => {
       const dt = Math.min((time - lastTime) / 1000, 0.1);
@@ -409,20 +474,60 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       const height = canvas.height;
       const agent = agentRef.current;
 
-      // 1. UPDATE KINEMATICS (If Running)
-      if (isRunning) {
-        const effectiveSpeed = agent.speed * speed;
+      // 1. UPDATE AWAKENING URGE (If Dormant or Pre-Active)
+      if (isRunning && awakeningPhase !== 'ACTIVE') {
+        awakeningTimer += dt;
+        const progress = Math.min(100, Math.round((awakeningTimer / 9.0) * 100));
+        setAwakeningProgress(progress);
+
+        if (awakeningTimer < 3.0) {
+          if (awakeningPhase !== 'DORMANT') setAwakeningPhase('DORMANT');
+          agent.curiosity = 0.2 + (awakeningTimer / 3.0) * 0.15;
+          agent.epistemicHunger = 0.15;
+          agent.currentSpeed = 0;
+          agent.vx = 0;
+          agent.vy = 0;
+        } else if (awakeningTimer < 6.0) {
+          if (awakeningPhase !== 'CALIBRATING') {
+            setAwakeningPhase('CALIBRATING');
+            setInnerMonologue('Sensory cone online. Line of sight sweeps unconfigured space. Stillness holds, but sensory hunger rises.');
+          }
+          agent.curiosity = 0.4 + ((awakeningTimer - 3.0) / 3.0) * 0.25;
+          agent.epistemicHunger = 0.45;
+          // Radar head slowly glances around
+          agent.heading += 0.01;
+          agent.targetHeading = agent.heading;
+          agent.currentSpeed = 0;
+          agent.vx = 0;
+          agent.vy = 0;
+        } else if (awakeningTimer < 9.0) {
+          if (awakeningPhase !== 'THE_URGE') {
+            setAwakeningPhase('THE_URGE');
+            setInnerMonologue('Epistemic hunger reaching threshold: Why remain stationary? Rest reveals nothing of the void. An instinct compels motion.');
+          }
+          agent.curiosity = 0.7 + ((awakeningTimer - 6.0) / 3.0) * 0.25;
+          agent.epistemicHunger = 0.85;
+          agent.currentSpeed = 0;
+          agent.vx = 0;
+          agent.vy = 0;
+        } else {
+          // Ignition!
+          igniteAwakeningUrge();
+        }
+      }
+
+      // 2. KINEMATICS & AUTONOMOUS DISCOVERY (Only when Active & Running)
+      if (isRunning && awakeningPhase === 'ACTIVE') {
+        const effectiveSpeed = agent.currentSpeed * speed;
 
         if (controlMode === 'auto') {
-          // Autonomous Exploration Heuristic
-          // Check closest perceived object
-          const currentPerceived = entities
+          // Check perceived objects in FOV
+          const inCone = entities
             .map((e) => {
               const dx = e.x - agent.x;
               const dy = e.y - agent.y;
               const dist = Math.hypot(dx, dy);
               let angleToObj = Math.atan2(dy, dx);
-              // Relative bearing to current heading
               let diff = angleToObj - agent.heading;
               while (diff > Math.PI) diff -= Math.PI * 2;
               while (diff < -Math.PI) diff += Math.PI * 2;
@@ -432,56 +537,106 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               return item.distance <= agent.fovRadius && Math.abs(item.bearing) <= agent.fovAngle / 2;
             });
 
-          // If an anomaly is seen and fear is moderate, veer away
-          const anomalyInFov = currentPerceived.find((p) => p.entity.type === 'anomaly');
-          if (anomalyInFov && anomalyInFov.distance < 160) {
+          // Check if any entity is seen for the FIRST time!
+          inCone.forEach((item) => {
+            if (!discoveredEntityIds.includes(item.entity.id)) {
+              // REGISTER DISCOVERY EVENT!
+              setDiscoveredEntityIds((prev) => [...prev, item.entity.id]);
+
+              const distPx = Math.round(item.distance);
+              let discAxiom = '';
+              let monologueUpdate = '';
+
+              if (item.entity.type === 'monolith') {
+                monologueUpdate = `DISCOVERY: Visual radar intersects an uncatalogued locus: '${item.entity.name}' at distance ${distPx}px. Its invariant structure persists across observation.`;
+                discAxiom = `Perceptual contact with invariant structure '${item.entity.name}' at $d \\approx ${distPx}\\text{px}$. Object permanence holds across coordinate shifts.`;
+              } else if (item.entity.type === 'glyph') {
+                monologueUpdate = `DISCOVERY: Inscription detected! '${item.entity.name}' projects symbolic logic into my sensory buffer.`;
+                discAxiom = `Encountered mathematical constraint '${item.entity.name}'. Invariant relation $\\mathcal{R}(x,y)$ verified in the physical substrate.`;
+              } else if (item.entity.type === 'anomaly') {
+                monologueUpdate = `CRITICAL ALERT: High-entropy singularity '${item.entity.name}' detected at ${distPx}px! Entropy gradient threatens substrate coherence.`;
+                discAxiom = `Decoherence boundary discovered at $d \\approx ${distPx}\\text{px}$. Entropy gradient $\\nabla S > 0$ triggers urgent avoidance protocol.`;
+                agent.fear = Math.min(1.0, agent.fear + 0.35);
+              } else {
+                monologueUpdate = `DISCOVERY: Beacon anchor '${item.entity.name}' discovered. Radiates harmonic stability.`;
+                discAxiom = `Equilibrium anchor discovered at $d \\approx ${distPx}\\text{px}$. Acts as thermodynamic stabilizer.`;
+              }
+
+              setInnerMonologue(monologueUpdate);
+              setAxioms((prev) => [
+                {
+                  id: `ax-disc-${Date.now()}`,
+                  turn: prev.length,
+                  category: 'discovery',
+                  text: discAxiom,
+                  timestamp: new Date().toLocaleTimeString(),
+                },
+                ...prev,
+              ]);
+            }
+          });
+
+          // Kinematic steering logic
+          const anomalyInFov = inCone.find((p) => p.entity.type === 'anomaly');
+          if (anomalyInFov && anomalyInFov.distance < 170) {
             agent.motorIntent = 'RETREATING';
             agent.targetHeading = agent.heading + Math.PI * 0.75;
             agent.fear = Math.min(1.0, agent.fear + 0.005);
             agent.stability = Math.max(0.1, agent.stability - 0.003);
-          } else if (currentPerceived.length > 0) {
-            // Pick closest non-anomaly to inspect or orbit
-            const target = currentPerceived[0];
-            if (target.distance > 50) {
+          } else if (inCone.length > 0) {
+            const target = inCone[0];
+            if (target.distance > 55) {
               agent.motorIntent = 'APPROACHING';
               agent.targetHeading = target.angleToObj;
             } else {
               agent.motorIntent = 'ORBITING';
               agent.targetHeading = target.angleToObj + Math.PI / 2;
-              // Mark inspected
-              if (!target.entity.inspected) {
-                target.entity.inspected = true;
-                agent.curiosity = Math.min(1.0, agent.curiosity + 0.08);
-              }
             }
           } else {
-            // Wandering exploration
             agent.motorIntent = 'WANDERING';
             if (Math.random() < 0.02) {
               agent.targetHeading += (Math.random() - 0.5) * 1.5;
             }
           }
 
-          // Smooth turning towards targetHeading
+          // Smooth heading interpolation
           let headingDiff = agent.targetHeading - agent.heading;
           while (headingDiff > Math.PI) headingDiff -= Math.PI * 2;
           while (headingDiff < -Math.PI) headingDiff += Math.PI * 2;
           agent.heading += headingDiff * 0.06;
 
-          // Forward thrust
+          // Velocity vector
           agent.vx = Math.cos(agent.heading) * effectiveSpeed;
           agent.vy = Math.sin(agent.heading) * effectiveSpeed;
         }
 
-        // Apply friction when in manual mode
+        // Friction when manual
         if (controlMode === 'manual') {
           agent.vx *= 0.92;
           agent.vy *= 0.92;
         }
 
-        // Update position
+        // Update position & distance traveled
+        const stepDist = Math.hypot(agent.vx, agent.vy);
         agent.x += agent.vx;
         agent.y += agent.vy;
+        agent.distanceTraveled += stepDist;
+
+        // Autonomous Exploration Axiom Trigger (every 320px traveled in empty space)
+        if (agent.distanceTraveled - agent.lastAxiomDistance > 320) {
+          agent.lastAxiomDistance = agent.distanceTraveled;
+          const pxTraveled = Math.round(agent.distanceTraveled);
+          setAxioms((prev) => [
+            {
+              id: `ax-step-${Date.now()}`,
+              turn: prev.length,
+              category: 'motion',
+              text: `Continuous displacement path integral $\\int \\vec{v} \\, dt = ${pxTraveled}\\text{px}$ confirms spatial continuity without metric tears.`,
+              timestamp: new Date().toLocaleTimeString(),
+            },
+            ...prev,
+          ]);
+        }
 
         // Boundaries & Bounce
         const pad = 30;
@@ -503,57 +658,60 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           agent.targetHeading = -Math.PI / 2;
           agent.heading = -Math.PI / 2;
         }
+      }
 
-        // Sonar ping expansion
-        if (agent.isPinging) {
-          agent.sonarRadius += 4.5 * speed;
-          if (agent.sonarRadius > 380) {
-            agent.isPinging = false;
-            agent.sonarRadius = 0;
-          }
-        }
-
-        // Telemetry update
-        reflectionCooldown += dt;
-        if (reflectionCooldown > 0.25) {
-          reflectionCooldown = 0;
-          setAgentTelemetry({
-            x: Math.round(agent.x),
-            y: Math.round(agent.y),
-            headingDeg: Math.round(((agent.heading * 180) / Math.PI + 360) % 360),
-            curiosity: agent.curiosity,
-            fear: agent.fear,
-            stability: agent.stability,
-            intent: agent.motorIntent,
-          });
-
-          // Compute perceived list for HUD
-          const inFov = entities
-            .map((e) => {
-              const dx = e.x - agent.x;
-              const dy = e.y - agent.y;
-              const dist = Math.hypot(dx, dy);
-              let angleToObj = Math.atan2(dy, dx);
-              let diff = angleToObj - agent.heading;
-              while (diff > Math.PI) diff -= Math.PI * 2;
-              while (diff < -Math.PI) diff += Math.PI * 2;
-              return {
-                entity: e,
-                distance: dist,
-                bearingDeg: Math.round((diff * 180) / Math.PI),
-                inCone: dist <= agent.fovRadius && Math.abs(diff) <= agent.fovAngle / 2,
-              };
-            })
-            .filter((item) => item.inCone);
-
-          setPerceivedEntities(inFov);
+      // Sonar ping expansion
+      if (agent.isPinging) {
+        agent.sonarRadius += 4.5 * speed;
+        if (agent.sonarRadius > 380) {
+          agent.isPinging = false;
+          agent.sonarRadius = 0;
         }
       }
 
-      // 2. DRAW GRAPHICS (Obsidian Cybernetic Canvas)
+      // 3. TELEMETRY & PERCEPTION HUD REFRESH
+      telemetryCooldown += dt;
+      if (telemetryCooldown > 0.2) {
+        telemetryCooldown = 0;
+        setAgentTelemetry({
+          x: Math.round(agent.x),
+          y: Math.round(agent.y),
+          headingDeg: Math.round(((agent.heading * 180) / Math.PI + 360) % 360),
+          curiosity: agent.curiosity,
+          fear: agent.fear,
+          stability: agent.stability,
+          epistemicHunger: agent.epistemicHunger,
+          intent: agent.motorIntent,
+          speed: Math.round(Math.hypot(agent.vx, agent.vy) * 10) / 10,
+        });
+
+        // Compute perceived list for HUD
+        const inFov = entities
+          .map((e) => {
+            const dx = e.x - agent.x;
+            const dy = e.y - agent.y;
+            const dist = Math.hypot(dx, dy);
+            let angleToObj = Math.atan2(dy, dx);
+            let diff = angleToObj - agent.heading;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            return {
+              entity: e,
+              distance: dist,
+              bearingDeg: Math.round((diff * 180) / Math.PI),
+              inCone: dist <= agent.fovRadius && Math.abs(diff) <= agent.fovAngle / 2,
+              isNewlyDiscovered: !discoveredEntityIds.includes(e.id),
+            };
+          })
+          .filter((item) => item.inCone);
+
+        setPerceivedEntities(inFov);
+      }
+
+      // 4. DRAW GRAPHICS (Obsidian Cybernetic Canvas)
       ctx.clearRect(0, 0, width, height);
 
-      // A. Deep Void Background with Coordinate Grid
+      // Deep Void Background
       ctx.fillStyle = '#07090E';
       ctx.fillRect(0, 0, width, height);
 
@@ -572,7 +730,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       }
       ctx.stroke();
 
-      // Major Coordinate Markings
+      // Coordinate Markings
       ctx.fillStyle = 'rgba(100, 116, 139, 0.35)';
       ctx.font = '9px monospace';
       for (let x = 80; x < width; x += 160) {
@@ -582,12 +740,12 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         ctx.fillText(`Y:${y}`, 6, y - 4);
       }
 
-      // Perimeter Boundary Ring (Glowing border)
+      // Perimeter Boundary Ring
       ctx.strokeStyle = 'rgba(99, 102, 241, 0.3)';
       ctx.lineWidth = 2;
       ctx.strokeRect(20, 20, width - 40, height - 40);
 
-      // B. Draw Sonar Ping Pulse
+      // Sonar Ping Wave
       if (agent.isPinging && agent.sonarRadius > 0) {
         const alpha = Math.max(0, 1 - agent.sonarRadius / 380);
         ctx.save();
@@ -599,12 +757,11 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         ctx.restore();
       }
 
-      // C. Draw Sensory Vision Cone (FOV)
+      // Sensory Vision Cone (FOV)
       ctx.save();
       const startAngle = agent.heading - agent.fovAngle / 2;
       const endAngle = agent.heading + agent.fovAngle / 2;
 
-      // Cone gradient
       const coneGradient = ctx.createRadialGradient(
         agent.x,
         agent.y,
@@ -643,9 +800,11 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       ctx.stroke();
       ctx.restore();
 
-      // D. Draw Placed World Entities
+      // Draw Placed World Entities
       entities.forEach((entity) => {
         const isSelected = entity.id === selectedEntityId;
+        const isDiscovered = discoveredEntityIds.includes(entity.id);
+
         const dx = entity.x - agent.x;
         const dy = entity.y - agent.y;
         const dist = Math.hypot(dx, dy);
@@ -658,7 +817,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         ctx.save();
         ctx.translate(entity.x, entity.y);
 
-        // Selection highlight ring
+        // Selection ring
         if (isSelected) {
           ctx.beginPath();
           ctx.arc(0, 0, entity.radius + 10, 0, Math.PI * 2);
@@ -669,16 +828,32 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           ctx.setLineDash([]);
         }
 
-        // Entity Outer Aura / Pulse
-        const auraAlpha = inCone ? 0.35 : 0.15;
+        // FOG OF IGNORANCE: If NOT yet discovered by agent, render as a faint shroud/outline
+        if (!isDiscovered && !inCone) {
+          ctx.beginPath();
+          ctx.arc(0, 0, entity.radius * 0.8, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(100, 116, 139, 0.25)';
+          ctx.setLineDash([3, 3]);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.4)';
+          ctx.fill();
+
+          ctx.fillStyle = 'rgba(100, 116, 139, 0.4)';
+          ctx.font = '9px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('??? [Unobserved]', 0, entity.radius + 14);
+          ctx.restore();
+          return;
+        }
+
+        // Entity is Discovered or in FOV!
         ctx.beginPath();
         ctx.arc(0, 0, entity.radius + 6, 0, Math.PI * 2);
-        ctx.fillStyle = entity.color + (inCone ? '33' : '15');
+        ctx.fillStyle = entity.color + (inCone ? '33' : '18');
         ctx.fill();
 
-        // Render according to type
+        // Render shapes
         if (entity.type === 'monolith') {
-          // Sharp obelisk diamond
           ctx.beginPath();
           ctx.moveTo(0, -entity.radius);
           ctx.lineTo(entity.radius * 0.7, 0);
@@ -691,7 +866,6 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           ctx.lineWidth = 1.5;
           ctx.stroke();
         } else if (entity.type === 'glyph') {
-          // Rotating inscribed square
           const rot = time * 0.001;
           ctx.rotate(rot);
           ctx.strokeRect(-entity.radius * 0.7, -entity.radius * 0.7, entity.radius * 1.4, entity.radius * 1.4);
@@ -699,7 +873,6 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           ctx.fillRect(-entity.radius * 0.4, -entity.radius * 0.4, entity.radius * 0.8, entity.radius * 0.8);
           ctx.rotate(-rot);
         } else if (entity.type === 'anomaly') {
-          // Crackling irregular orb
           const spikes = 8;
           ctx.beginPath();
           for (let i = 0; i < spikes * 2; i++) {
@@ -717,14 +890,12 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           ctx.lineWidth = 2;
           ctx.stroke();
         } else if (entity.type === 'barrier') {
-          // Heavy slate box
           ctx.fillStyle = '#475569';
           ctx.fillRect(-entity.radius, -entity.radius * 0.5, entity.radius * 2, entity.radius);
           ctx.strokeStyle = '#94a3b8';
           ctx.lineWidth = 2;
           ctx.strokeRect(-entity.radius, -entity.radius * 0.5, entity.radius * 2, entity.radius);
         } else {
-          // Beacon hexagon
           ctx.beginPath();
           for (let i = 0; i < 6; i++) {
             const a = (i * Math.PI) / 3;
@@ -746,7 +917,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
         ctx.restore();
 
-        // Dynamic laser target beam from agent when inside FOV
+        // Laser targeting beam from agent when in FOV
         if (inCone) {
           ctx.save();
           ctx.beginPath();
@@ -757,7 +928,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           ctx.setLineDash([3, 3]);
           ctx.stroke();
 
-          // Distance and bearing badge halfway
+          // Distance badge
           const midX = (agent.x + entity.x) / 2;
           const midY = (agent.y + entity.y) / 2;
           ctx.fillStyle = '#0f172a';
@@ -773,14 +944,24 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         }
       });
 
-      // E. Draw Agent A (Observer-A)
+      // Draw Agent A (Observer-A)
       ctx.save();
       ctx.translate(agent.x, agent.y);
 
-      // Outer glowing orbital ring
+      // Stillness ripple ring when dormant or awakening
+      if (awakeningPhase !== 'ACTIVE') {
+        const pulse = 18 + Math.sin(time * 0.005) * 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, pulse, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(99, 102, 241, 0.4)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      // Orbital ring
       ctx.beginPath();
       ctx.arc(0, 0, 19, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(6, 182, 212, 0.6)';
+      ctx.strokeStyle = awakeningPhase === 'ACTIVE' ? 'rgba(6, 182, 212, 0.7)' : 'rgba(148, 163, 184, 0.4)';
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
@@ -792,20 +973,19 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       ctx.lineTo(15, 0);
       ctx.lineTo(13, 6);
       ctx.closePath();
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = awakeningPhase === 'ACTIVE' ? '#38bdf8' : '#94a3b8';
       ctx.fill();
 
-      // Inner glowing core
+      // Inner core
       ctx.beginPath();
       ctx.arc(0, 0, 11, 0, Math.PI * 2);
       const agentGradient = ctx.createRadialGradient(0, 0, 2, 0, 0, 11);
       agentGradient.addColorStop(0, '#ffffff');
-      agentGradient.addColorStop(0.5, '#06b6d4');
-      agentGradient.addColorStop(1, '#4f46e5');
+      agentGradient.addColorStop(0.5, awakeningPhase === 'ACTIVE' ? '#06b6d4' : '#6366f1');
+      agentGradient.addColorStop(1, '#1e1b4b');
       ctx.fillStyle = agentGradient;
       ctx.fill();
 
-      // Core outline
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1.5;
       ctx.stroke();
@@ -827,7 +1007,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
     animationFrameId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(animationFrameId);
-  }, [entities, isRunning, speed, controlMode, selectedEntityId, session]);
+  }, [entities, isRunning, speed, controlMode, selectedEntityId, session, awakeningPhase, discoveredEntityIds]);
 
   // Handle canvas click to spawn or select
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -852,12 +1032,11 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       return;
     }
 
-    // Deselect if clicked empty space in inspect mode
     if (selectedTool === 'inspect') {
       setSelectedEntityId(null);
-      // In manual mode, set as navigation target
       if (controlMode === 'manual') {
         const agent = agentRef.current;
+        if (awakeningPhase !== 'ACTIVE') igniteAwakeningUrge();
         agent.targetHeading = Math.atan2(clickY - agent.y, clickX - agent.x);
         agent.vx = Math.cos(agent.targetHeading) * 2.8;
         agent.vy = Math.sin(agent.targetHeading) * 2.8;
@@ -954,6 +1133,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
   const deleteSelectedEntity = () => {
     if (!selectedEntityId) return;
     setEntities((prev) => prev.filter((e) => e.id !== selectedEntityId));
+    setDiscoveredEntityIds((prev) => prev.filter((id) => id !== selectedEntityId));
     setSelectedEntityId(null);
   };
 
@@ -961,6 +1141,79 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
   return (
     <div className="flex flex-col gap-4 w-full">
+      {/* Awakening Urge Status Ribbon */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-slate-900/90 border border-indigo-500/30 backdrop-blur-xl shadow-lg">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-500/20 text-indigo-400 border border-indigo-500/40">
+            {awakeningPhase === 'ACTIVE' ? (
+              <Flame className="w-4 h-4 text-cyan-400 animate-pulse" />
+            ) : (
+              <Lock className="w-4 h-4 text-slate-400" />
+            )}
+          </div>
+          <div className="flex flex-col">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                Awakening State:
+              </span>
+              <span
+                className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${
+                  awakeningPhase === 'ACTIVE'
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                    : awakeningPhase === 'THE_URGE'
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse'
+                    : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {awakeningPhase === 'DORMANT' && 'STAGE 0: STILLNESS IN VOID (NO MOTION)'}
+                {awakeningPhase === 'CALIBRATING' && 'STAGE 1: SENSOR CALIBRATION (AT REST)'}
+                {awakeningPhase === 'THE_URGE' && 'STAGE 2: EPISTEMIC HUNGER MOUNTING (THE URGE)'}
+                {awakeningPhase === 'ACTIVE' && 'STAGE 3: SYMMETRY BROKEN / ACTIVE DISCOVERY'}
+              </span>
+            </div>
+            <span className="text-[11px] text-slate-400">
+              {awakeningPhase === 'ACTIVE'
+                ? 'Observer is in active motion, cataloging new entities as visual radar intersects them.'
+                : 'Observer is currently motionless. Epistemic pressure is accumulating until motion is compelled.'}
+            </span>
+          </div>
+        </div>
+
+        {/* Awakening Urge Progress & Actions */}
+        <div className="flex items-center gap-3">
+          <div className="flex flex-col w-36 hidden sm:flex">
+            <div className="flex justify-between text-[10px] text-slate-400 mb-0.5 font-mono">
+              <span>Urge Pressure:</span>
+              <span className="text-cyan-300 font-bold">{awakeningProgress}%</span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-indigo-500 via-fuchsia-500 to-cyan-400 transition-all duration-300"
+                style={{ width: `${awakeningProgress}%` }}
+              />
+            </div>
+          </div>
+
+          {awakeningPhase !== 'ACTIVE' ? (
+            <button
+              onClick={igniteAwakeningUrge}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white text-xs font-bold shadow-md shadow-cyan-500/20 transition-all hover:scale-[1.02]"
+            >
+              <Flame className="w-3.5 h-3.5" />
+              <span>Ignite Urge to Move</span>
+            </button>
+          ) : (
+            <button
+              onClick={resetToStillness}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 border border-slate-700/60 text-xs font-semibold transition-all"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset to Stillness</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Top Tactical Control Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-900/80 border border-slate-800/90 backdrop-blur-xl shadow-lg">
         {/* Left: Playback & Mode Controls */}
@@ -1048,7 +1301,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
         {/* Right: Oracle Inject Palette */}
         <div className="flex items-center gap-1.5 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
-          <span className="text-[10px] uppercase font-bold text-slate-400 px-2">Drop Tool:</span>
+          <span className="text-[10px] uppercase font-bold text-slate-400 px-2">Inject:</span>
           {[
             { id: 'inspect', label: 'Pointer', icon: Eye, color: 'text-slate-300' },
             { id: 'monolith', label: 'Monolith', icon: Layers, color: 'text-cyan-400' },
@@ -1089,7 +1342,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
                   POS: <strong className="text-white">({agentTelemetry.x}, {agentTelemetry.y})</strong>
                 </span>
                 <span className="text-slate-400">
-                  HEADING: <strong className="text-cyan-300">{agentTelemetry.headingDeg}°</strong>
+                  SPEED: <strong className="text-cyan-300">{agentTelemetry.speed} px/f</strong>
                 </span>
                 <span className="text-slate-400">
                   INTENT: <strong className="text-emerald-400">{agentTelemetry.intent}</strong>
@@ -1128,15 +1381,21 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           {/* Canvas Bottom Sub-bar: Instructions & Status */}
           <div className="px-4 py-2 border-t border-slate-800/80 bg-slate-950/80 flex items-center justify-between text-xs text-slate-400">
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  awakeningPhase === 'ACTIVE' ? 'bg-cyan-400 animate-ping' : 'bg-amber-400'
+                }`}
+              />
               <span>
-                {controlMode === 'auto'
-                  ? 'Agent A exploring autonomously using Epistemic Curiosity gradient.'
+                {awakeningPhase !== 'ACTIVE'
+                  ? 'Observer is dormant at origin. Watch epistemic hunger build or click "Ignite Urge to Move".'
+                  : controlMode === 'auto'
+                  ? 'Agent exploring actively: uncataloged entities are discovered and recorded as they enter the radar cone.'
                   : 'Manual piloting active: Use [W,A,S,D] or Arrow keys to steer.'}
               </span>
             </div>
-            <div className="text-[11px] font-mono text-slate-500">
-              Active Entities: {entities.length} | FOV Detections: {perceivedEntities.length}
+            <div className="text-[11px] font-mono text-slate-400">
+              Discovered: <strong className="text-cyan-300">{discoveredEntityIds.length}</strong> / {entities.length} Entities
             </div>
           </div>
         </div>
@@ -1149,17 +1408,19 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               <div className="flex items-center gap-2">
                 <Activity className="w-4 h-4 text-cyan-400" />
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                  Agent Internal Vitals
+                  Agent Awakening Vitals
                 </h3>
               </div>
-              <span className="text-[11px] text-cyan-400 font-mono font-semibold">Active State</span>
+              <span className="text-[11px] text-cyan-400 font-mono font-semibold">
+                {awakeningPhase === 'ACTIVE' ? 'Autonomous Discovery' : 'Accumulating Urge'}
+              </span>
             </div>
 
             <div className="space-y-2.5 text-xs">
-              {/* Curiosity Bar */}
+              {/* Epistemic Hunger / Curiosity Bar */}
               <div>
                 <div className="flex justify-between text-[11px] mb-1">
-                  <span className="text-slate-400">Epistemic Curiosity</span>
+                  <span className="text-slate-400">Epistemic Curiosity / Hunger</span>
                   <span className="font-mono text-cyan-300 font-semibold">
                     {Math.round(agentTelemetry.curiosity * 100)}%
                   </span>
@@ -1206,15 +1467,18 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             </div>
           </div>
 
-          {/* 2. Sensory Radar Feed (What is in FOV right now) */}
+          {/* 2. Sensory Radar Feed */}
           <div className="rounded-2xl bg-slate-900/60 border border-slate-800/80 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-2.5 flex-1 max-h-[220px] overflow-hidden">
             <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
               <div className="flex items-center gap-2">
                 <Radio className="w-4 h-4 text-cyan-400" />
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                  Sensory Radar Detections ({perceivedEntities.length})
+                  Radar Visual Cone ({perceivedEntities.length})
                 </h3>
               </div>
+              <span className="text-[10px] text-slate-400 font-mono">
+                Cataloged: {discoveredEntityIds.length} / {entities.length}
+              </span>
             </div>
 
             <div className="overflow-y-auto space-y-2 pr-1 custom-scrollbar flex-1">
@@ -1223,7 +1487,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
                   Void vacuum. No physical entities intersect the visual cone.
                 </div>
               ) : (
-                perceivedEntities.map(({ entity, distance, bearingDeg }) => (
+                perceivedEntities.map(({ entity, distance, bearingDeg, isNewlyDiscovered }) => (
                   <div
                     key={entity.id}
                     onClick={() => setSelectedEntityId(entity.id)}
@@ -1234,7 +1498,14 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1">
-                      <span className="font-bold text-slate-200">{entity.name}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold text-slate-200">{entity.name}</span>
+                        {isNewlyDiscovered && (
+                          <span className="px-1 py-0.2 rounded text-[9px] bg-cyan-500/30 text-cyan-300 font-bold border border-cyan-500/40">
+                            NEW
+                          </span>
+                        )}
+                      </div>
                       <span
                         className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold"
                         style={{ color: entity.color, backgroundColor: `${entity.color}20` }}
@@ -1257,7 +1528,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             </div>
           </div>
 
-          {/* 3. Stream of Consciousness & Metacognitive Reflection (Gemini) */}
+          {/* 3. Stream of Consciousness & Discovered Axioms */}
           <div className="rounded-2xl bg-slate-900/60 border border-slate-800/80 p-4 shadow-xl backdrop-blur-xl flex flex-col gap-3 flex-1">
             <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
               <div className="flex items-center gap-2">
@@ -1287,17 +1558,28 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
             {/* Formulated Spatial Axioms */}
             <div className="flex flex-col gap-2 flex-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Discovered Spatial Axioms ({axioms.length})
-              </span>
-              <div className="overflow-y-auto space-y-2 pr-1 custom-scrollbar max-h-[160px]">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Discovered Spatial Axioms ({axioms.length})
+                </span>
+                <span className="text-[10px] text-cyan-400 font-mono">Auto-Recording Active</span>
+              </div>
+              <div className="overflow-y-auto space-y-2 pr-1 custom-scrollbar max-h-[170px]">
                 {axioms.map((ax) => (
                   <div
                     key={ax.id}
                     className="p-2.5 rounded-xl bg-slate-950/50 border border-slate-800/60 text-xs text-slate-200 flex flex-col gap-1"
                   >
                     <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono">
-                      <span>Axiom #{ax.turn}</span>
+                      <span className="flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3 text-cyan-400" />
+                        <span>Axiom #{ax.turn}</span>
+                        {ax.category && (
+                          <span className="px-1 py-0.2 rounded bg-slate-800 text-[9px] text-indigo-300 uppercase">
+                            {ax.category}
+                          </span>
+                        )}
+                      </span>
                       <span>{ax.timestamp}</span>
                     </div>
                     <FormattedMessage content={ax.text} />
