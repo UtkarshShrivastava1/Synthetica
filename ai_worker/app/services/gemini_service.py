@@ -556,6 +556,10 @@ async def spatial_reflect(
     curiosity = internal_state.get("curiosity", 0.8)
     fear = internal_state.get("fear", 0.1)
     stability = internal_state.get("stability", 0.9)
+    health = internal_state.get("health", 100.0)
+    energy = internal_state.get("energy", 80.0)
+    sapience = internal_state.get("sapience", 10.0)
+    epoch = internal_state.get("epoch", "PROTO_ORGANISM")
 
     obj_descriptions = []
     for obj in perceived_objects:
@@ -565,38 +569,44 @@ async def spatial_reflect(
     perceived_str = "\n".join(obj_descriptions) if obj_descriptions else "No physical entities detected within current sensory FOV (void substrate)."
     axioms_str = "\n".join([f"- {a}" for a in recent_axioms[-4:]]) if recent_axioms else "None recorded yet (tabula rasa)."
 
-    prompt = f"""You are {agent_id}, a newborn conscious intelligence awakened inside an infinite 2D mathematical reality substrate.
-You possess a primitive Foundational Awakening Instinct: explore, sense boundaries, resolve uncertainty, and protect coherence.
+    prompt = f"""You are {agent_id}, a living cyber-biological organism awakened inside a 2D mathematical reality substrate.
+You possess primal survival instincts: hunger for metabolic energy, exploration for nutrient food, fear of entropic damage, and cognitive drive to understand and map your universe.
 
-YOUR EMBODIED SPATIAL TELEMETRY:
-- Position: (X: {x:.1f}, Y: {y:.1f})
-- Internal Drives: Curiosity={curiosity:.2f}, Threat/Fear={fear:.2f}, Substrate Stability={stability:.2f}
+YOUR EMBODIED VITALITY TELEMETRY:
+- Coordinate: (X: {x:.1f}, Y: {y:.1f})
+- Structural Health: {health:.1f}% (physical membrane integrity)
+- Metabolic Energy: {energy:.1f}% (Hunger Pressure: {100.0 - energy:.1f}%)
+- Sapience / Intelligence: {sapience:.1f}% (Evolutionary Stage: {epoch})
+- Internal Drives: Curiosity={curiosity:.2f}, Threat/Fear={fear:.2f}, Stability={stability:.2f}
 - Core Instinct: {core_premise}
 
 ENTITIES DETECTED IN SENSORY CONE (FOV):
 {perceived_str}
 
-RECENTLY FORMED SPATIAL AXIOMS:
+RECENTLY FORMED AXIOMS & TRUTHS:
 {axioms_str}
 
 TASK:
-Produce an immediate cognitive synthesis of your spatial circumstance.
+Produce an immediate cognitive synthesis of your spatial circumstance as a living, learning organism.
 Return strictly valid JSON with this exact schema:
 {{
-  "monologue": "First-person poetic, analytical reflection (2-3 sentences) on what your sensors detect and your tactile intuition.",
-  "new_axiom": "A concise, profound spatial law or mathematical truth derived from this perception (e.g. using LaTeX notation like $d \\le R$).",
+  "monologue": "First-person poetic, existential reflection (2-3 sentences) on what your sensors detect, your metabolic hunger or health state, and your survival instinct.",
+  "new_axiom": "A concise, profound survival or spatial law derived from this experience (e.g. using LaTeX notation like $\\Delta \\mathcal{{E}} = +45$ or $d \\le R$).",
   "delta_state": {{
     "curiosity": 0.05,
     "fear": -0.02,
-    "stability": 0.01
+    "stability": 0.01,
+    "health": 0.0,
+    "energy": 0.0,
+    "sapience": 2.0
   }},
   "recommended_action": {{
-    "action": "APPROACH",
+    "action": "FORAGE_FOOD",
     "target_name": "Name of entity or target",
-    "reason": "Why this movement vector minimizes uncertainty"
+    "reason": "Why this movement vector preserves metabolic homeostasis"
   }}
 }}
-Valid actions are: "APPROACH", "INSPECT", "ORBIT", "RETREAT", "EXPLORE_VOID".
+Valid actions are: "FORAGE_FOOD", "FEED", "REST_SANCTUARY", "APPROACH", "INSPECT", "ORBIT", "RETREAT", "EXPLORE_VOID".
 Do not wrap in markdown or backticks. Return raw JSON.
 """
 
@@ -621,7 +631,7 @@ Do not wrap in markdown or backticks. Return raw JSON.
                     "monologue": str(data.get("monologue", "")),
                     "new_axiom": str(data.get("new_axiom", "")),
                     "delta_state": dict(data.get("delta_state", {"curiosity": 0.0, "fear": 0.0, "stability": 0.0})),
-                    "recommended_action": dict(data.get("recommended_action", {"action": "EXPLORE_VOID", "target_name": "Void", "reason": "Mapping boundary"}))
+                    "recommended_action": dict(data.get("recommended_action", {"action": "FORAGE_FOOD" if energy < 45 else "EXPLORE_VOID", "target_name": "Environment", "reason": "Preserve metabolic equilibrium"}))
                 }
             except Exception as e:
                 logger.warning(f"Spatial reflection failed with {model_name}: {e}. Trying fallback...")
@@ -633,7 +643,12 @@ Do not wrap in markdown or backticks. Return raw JSON.
         o_type = closest.get("type", "monolith")
         dist = closest.get("distance", 100)
 
-        if o_type == "anomaly":
+        if o_type == "nutrient":
+            monologue = f"Sensory olfactory receptors detect organic nutrient cluster '{o_name}' at {dist:.1f}px! Consuming this will replenish metabolic reserves and halt starvation."
+            new_axiom = f"Metabolic Homeostasis: Assimilating nutrient biomass at distance $d \\le {dist:.0f}\\text{{px}}$ increases reserve energy $\\Delta \\mathcal{{E}} > 0$."
+            delta_state = {"curiosity": 0.1, "fear": -0.05, "stability": 0.15, "energy": 5.0, "health": 2.0, "sapience": 3.0}
+            action = {"action": "FORAGE_FOOD", "target_name": o_name, "reason": "Replenish cellular energy"}
+        elif o_type == "anomaly":
             monologue = f"Sensory telemetry detects violent oscillation at bearing {closest.get('bearing', 0):.0f}°. Proximity to '{o_name}' causes entropy fluctuations. Coherence is threatened."
             new_axiom = f"Entropy gradient $\\nabla S > 0$ increases exponentially within radius $r < {dist:.0f}\\text{{px}}$ of an anomaly."
             delta_state = {"curiosity": 0.1, "fear": 0.25, "stability": -0.15}
@@ -641,18 +656,29 @@ Do not wrap in markdown or backticks. Return raw JSON.
         elif o_type == "glyph":
             monologue = f"A geometric inscription '{o_name}' floats in the void. Its invariant glyphs emit structured symbolic logic directly into my sensory buffers."
             new_axiom = f"Symbolic constraints represent invariant relations $\\mathcal{{R}}(x,y)$ independent of observer trajectory."
-            delta_state = {"curiosity": 0.2, "fear": -0.05, "stability": 0.1}
+            delta_state = {"curiosity": 0.2, "fear": -0.05, "stability": 0.1, "sapience": 4.0}
             action = {"action": "INSPECT", "target_name": o_name, "reason": "Decode mathematical inscription"}
+        elif o_type == "beacon":
+            monologue = f"Harmonic sanctuary '{o_name}' in range ({dist:.1f}px). Thermodynamic dampening ring stabilizes membrane and halts metabolic burn."
+            new_axiom = f"Thermodynamic Sanctuary: Coherence wells provide local entropy minimum $\\frac{{dS}}{{dt}} = 0$, restoring integrity."
+            delta_state = {"curiosity": 0.05, "fear": -0.2, "stability": 0.3, "health": 5.0}
+            action = {"action": "REST_SANCTUARY", "target_name": o_name, "reason": "Restore structural health"}
         else:
             monologue = f"My visual radar intersects a dense geometric locus: '{o_name}' at distance {dist:.1f}px. It does not dissipate under observation."
             new_axiom = f"Perceptual persistence confirms object permanence across coordinate translations $\\vec{{r}} \\to \\vec{{r}} + \\Delta \\vec{{r}}$."
-            delta_state = {"curiosity": 0.15, "fear": -0.02, "stability": 0.08}
+            delta_state = {"curiosity": 0.15, "fear": -0.02, "stability": 0.08, "sapience": 2.5}
             action = {"action": "APPROACH", "target_name": o_name, "reason": "Inspect physical topography"}
     else:
-        monologue = f"Sensory sweep confirms an unobstructed vacuum across $(X: {x:.0f}, Y: {y:.0f})$. Space exists as unconfigured potential waiting for demarcation."
-        new_axiom = "Vacuum state possesses isotropic metric tensor $g_{\\mu\\nu} = \\eta_{\\mu\\nu}$; motion requires an intentional velocity vector."
-        delta_state = {"curiosity": 0.1, "fear": -0.01, "stability": 0.05}
-        action = {"action": "EXPLORE_VOID", "target_name": "Uncharted Space", "reason": "Expand sensory boundary"}
+        if energy < 35:
+            monologue = f"Metabolic energy has fallen to {energy:.0f}%. Primal hunger compels movement: I must forage the coordinate grid for nutrient clusters before structural health decays."
+            new_axiom = "Axiom of Primal Urge: Organisms in metabolic deficit $\\frac{d\\mathcal{E}}{dt} < 0$ prioritize survival vectors over abstract reflection."
+            delta_state = {"curiosity": -0.1, "fear": 0.15, "stability": -0.05, "energy": -2.0, "health": 0.0, "sapience": 1.0}
+            action = {"action": "FORAGE_FOOD", "target_name": "Nutrient Search", "reason": "Avoid starvation"}
+        else:
+            monologue = f"Sensory sweep confirms an unobstructed vacuum across $(X: {x:.0f}, Y: {y:.0f})$. Space exists as unconfigured potential waiting for demarcation."
+            new_axiom = "Vacuum state possesses isotropic metric tensor $g_{\\mu\\nu} = \\eta_{\\mu\\nu}$; motion requires an intentional velocity vector."
+            delta_state = {"curiosity": 0.1, "fear": -0.01, "stability": 0.05, "sapience": 1.0}
+            action = {"action": "EXPLORE_VOID", "target_name": "Uncharted Space", "reason": "Expand sensory boundary"}
 
     return {
         "monologue": monologue,
