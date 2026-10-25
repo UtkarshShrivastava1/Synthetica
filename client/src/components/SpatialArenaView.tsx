@@ -59,11 +59,14 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
   const [selectedTool, setSelectedTool] = useState<'inspect' | 'monolith' | 'glyph' | 'anomaly' | 'beacon' | 'barrier'>('inspect');
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
 
-  // Awakening State Machine
+  // Awakening State Machine (Refs for 60fps loop, state for UI)
   const [awakeningPhase, setAwakeningPhase] = useState<AwakeningPhase>('DORMANT');
+  const awakeningPhaseRef = useRef<AwakeningPhase>('DORMANT');
+  const awakeningTimerRef = useRef<number>(0);
   const [awakeningProgress, setAwakeningProgress] = useState<number>(0); // 0 to 100%
 
   // Discovered Entities Memory (Fog of Ignorance)
+  const discoveredEntityIdsRef = useRef<Set<string>>(new Set());
   const [discoveredEntityIds, setDiscoveredEntityIds] = useState<string[]>([]);
 
   // Agent A Kinematics & Awakening State
@@ -74,7 +77,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     vy: 0,
     heading: 0, // radians
     targetHeading: 0,
-    maxSpeed: 1.4,
+    maxSpeed: 1.5,
     currentSpeed: 0, // Starts at zero!
     fovRadius: 230,
     fovAngle: (100 * Math.PI) / 180, // 100 degrees
@@ -89,7 +92,6 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     targetEntityId: null as string | null,
     distanceTraveled: 0,
     lastAxiomDistance: 0,
-    lastAutonomousReflectTime: 0,
   });
 
   // UI state for reactive HUD
@@ -152,6 +154,8 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       inscription: 'Entropy minimum',
     },
   ]);
+  const entitiesRef = useRef<SpatialEntity[]>(entities);
+  entitiesRef.current = entities;
 
   // Detected entities inside sensory FOV right now
   const [perceivedEntities, setPerceivedEntities] = useState<Array<{
@@ -190,7 +194,8 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
   };
 
   // Ignite Awakening Urge immediately (break stillness)
-  const igniteAwakeningUrge = () => {
+  const igniteAwakeningUrge = useCallback(() => {
+    awakeningPhaseRef.current = 'ACTIVE';
     setAwakeningPhase('ACTIVE');
     setAwakeningProgress(100);
     const agent = agentRef.current;
@@ -214,10 +219,12 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     ]);
 
     setInnerMonologue('Epistemic hunger breached critical threshold! Symmetrical rest abandoned. Applying physical thrust forward to map the boundary.');
-  };
+  }, []);
 
   // Reset to Complete Stillness (Dormant State)
-  const resetToStillness = () => {
+  const resetToStillness = useCallback(() => {
+    awakeningTimerRef.current = 0;
+    awakeningPhaseRef.current = 'DORMANT';
     setAwakeningPhase('DORMANT');
     setAwakeningProgress(0);
     const agent = agentRef.current;
@@ -233,10 +240,11 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     agent.motorIntent = 'STATIONARY';
     agent.distanceTraveled = 0;
     agent.lastAxiomDistance = 0;
+    discoveredEntityIdsRef.current.clear();
     setDiscoveredEntityIds([]);
 
     setInnerMonologue('Motor thrust cancelled. Entity brought to zero momentum. Symmetrical stillness restored.');
-  };
+  }, []);
 
   // Deep Reflection Call to Gemini / AI Worker
   const triggerReflection = useCallback(async () => {
@@ -298,7 +306,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         }
 
         // Apply action intent if autonomous
-        if (recommended_action && controlMode === 'auto' && awakeningPhase === 'ACTIVE') {
+        if (recommended_action && controlMode === 'auto' && awakeningPhaseRef.current === 'ACTIVE') {
           if (recommended_action.action === 'APPROACH' && perceivedEntities.length > 0) {
             const target = perceivedEntities[0].entity;
             agent.motorIntent = 'APPROACHING';
@@ -315,7 +323,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     } finally {
       setIsReflecting(false);
     }
-  }, [axioms, controlMode, isReflecting, perceivedEntities, session, awakeningPhase]);
+  }, [axioms, controlMode, isReflecting, perceivedEntities, session]);
 
   // Load Presets
   const loadPreset = (presetKey: 'awakening' | 'quadratic' | 'labyrinth') => {
@@ -425,7 +433,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       const moveSpeed = 3.2;
 
       // Ensure active if user presses movement
-      if (awakeningPhase !== 'ACTIVE') {
+      if (awakeningPhaseRef.current !== 'ACTIVE') {
         igniteAwakeningUrge();
       }
 
@@ -452,7 +460,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [controlMode, awakeningPhase]);
+  }, [controlMode, igniteAwakeningUrge]);
 
   // Main 60 FPS Render & Kinematics Loop
   useEffect(() => {
@@ -464,7 +472,6 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
     let animationFrameId: number;
     let lastTime = performance.now();
     let telemetryCooldown = 0;
-    let awakeningTimer = 0;
 
     const render = (time: number) => {
       const dt = Math.min((time - lastTime) / 1000, 0.1);
@@ -473,56 +480,63 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       const width = canvas.width;
       const height = canvas.height;
       const agent = agentRef.current;
+      const currentEntities = entitiesRef.current;
 
       // 1. UPDATE AWAKENING URGE (If Dormant or Pre-Active)
-      if (isRunning && awakeningPhase !== 'ACTIVE') {
-        awakeningTimer += dt;
-        const progress = Math.min(100, Math.round((awakeningTimer / 9.0) * 100));
+      if (isRunning && awakeningPhaseRef.current !== 'ACTIVE') {
+        awakeningTimerRef.current += dt;
+        const timer = awakeningTimerRef.current;
+        const progress = Math.min(100, Math.round((timer / 8.0) * 100));
         setAwakeningProgress(progress);
 
-        if (awakeningTimer < 3.0) {
-          if (awakeningPhase !== 'DORMANT') setAwakeningPhase('DORMANT');
-          agent.curiosity = 0.2 + (awakeningTimer / 3.0) * 0.15;
+        if (timer < 2.5) {
+          if (awakeningPhaseRef.current !== 'DORMANT') {
+            awakeningPhaseRef.current = 'DORMANT';
+            setAwakeningPhase('DORMANT');
+          }
+          agent.curiosity = 0.2 + (timer / 2.5) * 0.15;
           agent.epistemicHunger = 0.15;
           agent.currentSpeed = 0;
           agent.vx = 0;
           agent.vy = 0;
-        } else if (awakeningTimer < 6.0) {
-          if (awakeningPhase !== 'CALIBRATING') {
+        } else if (timer < 5.0) {
+          if (awakeningPhaseRef.current !== 'CALIBRATING') {
+            awakeningPhaseRef.current = 'CALIBRATING';
             setAwakeningPhase('CALIBRATING');
             setInnerMonologue('Sensory cone online. Line of sight sweeps unconfigured space. Stillness holds, but sensory hunger rises.');
           }
-          agent.curiosity = 0.4 + ((awakeningTimer - 3.0) / 3.0) * 0.25;
+          agent.curiosity = 0.4 + ((timer - 2.5) / 2.5) * 0.25;
           agent.epistemicHunger = 0.45;
           // Radar head slowly glances around
-          agent.heading += 0.01;
+          agent.heading += 0.015;
           agent.targetHeading = agent.heading;
           agent.currentSpeed = 0;
           agent.vx = 0;
           agent.vy = 0;
-        } else if (awakeningTimer < 9.0) {
-          if (awakeningPhase !== 'THE_URGE') {
+        } else if (timer < 8.0) {
+          if (awakeningPhaseRef.current !== 'THE_URGE') {
+            awakeningPhaseRef.current = 'THE_URGE';
             setAwakeningPhase('THE_URGE');
             setInnerMonologue('Epistemic hunger reaching threshold: Why remain stationary? Rest reveals nothing of the void. An instinct compels motion.');
           }
-          agent.curiosity = 0.7 + ((awakeningTimer - 6.0) / 3.0) * 0.25;
+          agent.curiosity = 0.7 + ((timer - 5.0) / 3.0) * 0.25;
           agent.epistemicHunger = 0.85;
           agent.currentSpeed = 0;
           agent.vx = 0;
           agent.vy = 0;
         } else {
-          // Ignition!
+          // Ignition! Break Stillness automatically!
           igniteAwakeningUrge();
         }
       }
 
       // 2. KINEMATICS & AUTONOMOUS DISCOVERY (Only when Active & Running)
-      if (isRunning && awakeningPhase === 'ACTIVE') {
+      if (isRunning && awakeningPhaseRef.current === 'ACTIVE') {
         const effectiveSpeed = agent.currentSpeed * speed;
 
         if (controlMode === 'auto') {
           // Check perceived objects in FOV
-          const inCone = entities
+          const inCone = currentEntities
             .map((e) => {
               const dx = e.x - agent.x;
               const dy = e.y - agent.y;
@@ -539,9 +553,10 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
           // Check if any entity is seen for the FIRST time!
           inCone.forEach((item) => {
-            if (!discoveredEntityIds.includes(item.entity.id)) {
+            if (!discoveredEntityIdsRef.current.has(item.entity.id)) {
               // REGISTER DISCOVERY EVENT!
-              setDiscoveredEntityIds((prev) => [...prev, item.entity.id]);
+              discoveredEntityIdsRef.current.add(item.entity.id);
+              setDiscoveredEntityIds(Array.from(discoveredEntityIdsRef.current));
 
               const distPx = Math.round(item.distance);
               let discAxiom = '';
@@ -622,16 +637,22 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         agent.y += agent.vy;
         agent.distanceTraveled += stepDist;
 
-        // Autonomous Exploration Axiom Trigger (every 320px traveled in empty space)
-        if (agent.distanceTraveled - agent.lastAxiomDistance > 320) {
+        // Autonomous Exploration Axiom Trigger (every 180px traveled in empty space)
+        if (agent.distanceTraveled - agent.lastAxiomDistance > 180) {
           agent.lastAxiomDistance = agent.distanceTraveled;
           const pxTraveled = Math.round(agent.distanceTraveled);
+          const axiomsPool = [
+            `Continuous trajectory displacement $\\int \\vec{v} \\, dt = ${pxTraveled}\\text{px}$ confirms spatial continuity without metric tears.`,
+            `Isotropic vacuum verified: metric tensor satisfies $g_{\\mu\\nu} = \\eta_{\\mu\\nu}$ across local coordinates $(X: ${Math.round(agent.x)}, Y: ${Math.round(agent.y)})$.`,
+            `Kinematic equilibrium: velocity vector $\\vec{v} = (${agent.vx.toFixed(1)}, ${agent.vy.toFixed(1)})$ maintains momentum against vacuum resistance.`,
+          ];
+          const chosen = axiomsPool[Math.floor(Math.random() * axiomsPool.length)];
           setAxioms((prev) => [
             {
               id: `ax-step-${Date.now()}`,
               turn: prev.length,
               category: 'motion',
-              text: `Continuous displacement path integral $\\int \\vec{v} \\, dt = ${pxTraveled}\\text{px}$ confirms spatial continuity without metric tears.`,
+              text: chosen,
               timestamp: new Date().toLocaleTimeString(),
             },
             ...prev,
@@ -686,7 +707,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
         });
 
         // Compute perceived list for HUD
-        const inFov = entities
+        const inFov = currentEntities
           .map((e) => {
             const dx = e.x - agent.x;
             const dy = e.y - agent.y;
@@ -700,7 +721,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
               distance: dist,
               bearingDeg: Math.round((diff * 180) / Math.PI),
               inCone: dist <= agent.fovRadius && Math.abs(diff) <= agent.fovAngle / 2,
-              isNewlyDiscovered: !discoveredEntityIds.includes(e.id),
+              isNewlyDiscovered: !discoveredEntityIdsRef.current.has(e.id),
             };
           })
           .filter((item) => item.inCone);
@@ -801,9 +822,9 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       ctx.restore();
 
       // Draw Placed World Entities
-      entities.forEach((entity) => {
+      currentEntities.forEach((entity) => {
         const isSelected = entity.id === selectedEntityId;
-        const isDiscovered = discoveredEntityIds.includes(entity.id);
+        const isDiscovered = discoveredEntityIdsRef.current.has(entity.id);
 
         const dx = entity.x - agent.x;
         const dy = entity.y - agent.y;
@@ -949,7 +970,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       ctx.translate(agent.x, agent.y);
 
       // Stillness ripple ring when dormant or awakening
-      if (awakeningPhase !== 'ACTIVE') {
+      if (awakeningPhaseRef.current !== 'ACTIVE') {
         const pulse = 18 + Math.sin(time * 0.005) * 4;
         ctx.beginPath();
         ctx.arc(0, 0, pulse, 0, Math.PI * 2);
@@ -961,7 +982,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       // Orbital ring
       ctx.beginPath();
       ctx.arc(0, 0, 19, 0, Math.PI * 2);
-      ctx.strokeStyle = awakeningPhase === 'ACTIVE' ? 'rgba(6, 182, 212, 0.7)' : 'rgba(148, 163, 184, 0.4)';
+      ctx.strokeStyle = awakeningPhaseRef.current === 'ACTIVE' ? 'rgba(6, 182, 212, 0.7)' : 'rgba(148, 163, 184, 0.4)';
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
@@ -973,7 +994,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       ctx.lineTo(15, 0);
       ctx.lineTo(13, 6);
       ctx.closePath();
-      ctx.fillStyle = awakeningPhase === 'ACTIVE' ? '#38bdf8' : '#94a3b8';
+      ctx.fillStyle = awakeningPhaseRef.current === 'ACTIVE' ? '#38bdf8' : '#94a3b8';
       ctx.fill();
 
       // Inner core
@@ -981,7 +1002,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       ctx.arc(0, 0, 11, 0, Math.PI * 2);
       const agentGradient = ctx.createRadialGradient(0, 0, 2, 0, 0, 11);
       agentGradient.addColorStop(0, '#ffffff');
-      agentGradient.addColorStop(0.5, awakeningPhase === 'ACTIVE' ? '#06b6d4' : '#6366f1');
+      agentGradient.addColorStop(0.5, awakeningPhaseRef.current === 'ACTIVE' ? '#06b6d4' : '#6366f1');
       agentGradient.addColorStop(1, '#1e1b4b');
       ctx.fillStyle = agentGradient;
       ctx.fill();
@@ -1007,7 +1028,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
     animationFrameId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(animationFrameId);
-  }, [entities, isRunning, speed, controlMode, selectedEntityId, session, awakeningPhase, discoveredEntityIds]);
+  }, [isRunning, speed, controlMode, selectedEntityId, session, igniteAwakeningUrge]);
 
   // Handle canvas click to spawn or select
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1036,7 +1057,7 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
       setSelectedEntityId(null);
       if (controlMode === 'manual') {
         const agent = agentRef.current;
-        if (awakeningPhase !== 'ACTIVE') igniteAwakeningUrge();
+        if (awakeningPhaseRef.current !== 'ACTIVE') igniteAwakeningUrge();
         agent.targetHeading = Math.atan2(clickY - agent.y, clickX - agent.x);
         agent.vx = Math.cos(agent.targetHeading) * 2.8;
         agent.vy = Math.sin(agent.targetHeading) * 2.8;
@@ -1133,7 +1154,8 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
   const deleteSelectedEntity = () => {
     if (!selectedEntityId) return;
     setEntities((prev) => prev.filter((e) => e.id !== selectedEntityId));
-    setDiscoveredEntityIds((prev) => prev.filter((id) => id !== selectedEntityId));
+    discoveredEntityIdsRef.current.delete(selectedEntityId);
+    setDiscoveredEntityIds(Array.from(discoveredEntityIdsRef.current));
     setSelectedEntityId(null);
   };
 
