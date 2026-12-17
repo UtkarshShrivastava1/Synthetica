@@ -43,6 +43,14 @@ export function registerDialecticSockets(io: Server) {
       socket.leave(sessionId);
     });
 
+    socket.on('world:join', (data: { worldId: string }) => {
+      if (data?.worldId) socket.join(`world:${data.worldId}`);
+    });
+
+    socket.on('world:leave', (data: { worldId: string }) => {
+      if (data?.worldId) socket.leave(`world:${data.worldId}`);
+    });
+
     // Start session
     socket.on('session:start', async ({ sessionId }: { sessionId: string }) => {
       await DialecticOrchestrator.startSession(sessionId, io);

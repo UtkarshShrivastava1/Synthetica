@@ -1,6 +1,7 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
 export type AxiomStatus = 'active' | 'challenged' | 'deprecated';
+export type ReflectionVisibility = 'private' | 'shared' | 'public';
 
 export interface IAgentReflection extends Document {
   sessionId: string;
@@ -17,6 +18,15 @@ export interface IAgentReflection extends Document {
   challengedBy?: string;
   challengeReason?: string;
   isLoreMemory?: boolean;
+  visibility?: ReflectionVisibility;
+  knownBy?: string[];
+  confidence?: number;
+  supportCount?: number;
+  contradictionCount?: number;
+  lastRecalledTurn?: number;
+  semanticAlignment?: number;
+  selfNovelty?: number;
+  stanceDrift?: number;
   embedding: number[];
   createdAt: Date;
 }
@@ -37,6 +47,15 @@ const AgentReflectionSchema = new Schema<IAgentReflection>(
     challengedBy: { type: String, default: '' },
     challengeReason: { type: String, default: '' },
     isLoreMemory: { type: Boolean, default: false },
+    visibility: { type: String, enum: ['private', 'shared', 'public'], default: 'private' },
+    knownBy: { type: [String], default: [] },
+    confidence: { type: Number, min: 0.0, max: 1.0, default: 0.6 },
+    supportCount: { type: Number, default: 0 },
+    contradictionCount: { type: Number, default: 0 },
+    lastRecalledTurn: { type: Number, default: 0 },
+    semanticAlignment: { type: Number, min: 0.0, max: 1.0, default: 0.5 },
+    selfNovelty: { type: Number, min: 0.0, max: 1.0, default: 0.8 },
+    stanceDrift: { type: Number, min: 0.0, max: 1.0, default: 0.2 },
     embedding: {
       type: [Number],
       required: true,

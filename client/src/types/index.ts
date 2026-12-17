@@ -17,7 +17,12 @@ export interface IEpistemicRules {
   strictFalsification: boolean;
   maxWords?: number;
   disableMemoryRecall?: boolean;
+  disableReflection?: boolean;
+  channelNoiseRate?: number;
+  messageDelayTurns?: number;
 }
+
+export type EpistemicTopology = 'all_to_all' | 'ring' | 'star' | 'bottleneck' | 'pairwise_random';
 
 export interface IShockConfig {
   enabled: boolean;
@@ -40,6 +45,8 @@ export interface ISession {
   };
   epistemicRules?: IEpistemicRules;
   shockConfig?: IShockConfig;
+  promptMode?: 'minimal' | 'guided';
+  topology?: EpistemicTopology;
   worldLoreMode?: 'shared' | 'asymmetric';
   worldLoreChunksCount?: number;
   parentSessionId?: string | null;
@@ -90,6 +97,10 @@ export interface IAgentReflection {
   challengedBy?: string;
   challengeReason?: string;
   isLoreMemory?: boolean;
+  confidence?: number;
+  semanticAlignment?: number;
+  selfNovelty?: number;
+  stanceDrift?: number;
   createdAt: string;
 }
 

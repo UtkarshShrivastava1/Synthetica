@@ -17,6 +17,7 @@ class DeliberateRequest(BaseModel):
     active_axioms: Optional[List[Dict[str, Any]]] = Field(default=None, description="Recent axioms that can be built upon or challenged")
     model_name: Optional[str] = Field(default=None, description="Optional Gemini model override for this agent")
     temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0, description="Optional sampling temperature override")
+    prompt_mode: Optional[str] = Field(default="guided", description="'minimal' (uncoached) or 'guided'")
 
 class DeliberateResponse(BaseModel):
     response: str = Field(..., description="Dialectical response text from the agent")

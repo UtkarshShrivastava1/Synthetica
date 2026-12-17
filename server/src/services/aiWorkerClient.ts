@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const AI_WORKER_URL = process.env.AI_WORKER_URL || 'http://localhost:8005';
+const AI_WORKER_URL = process.env.AI_WORKER_URL || 'http://localhost:8000';
 
 const client = axios.create({
   baseURL: AI_WORKER_URL,
@@ -121,6 +121,7 @@ export class AiWorkerClient {
       activeAxioms?: Array<{ turnIndex: number; agentId: string; insight: string; axiomStatus?: string }>;
       modelName?: string;
       temperature?: number;
+      promptMode?: 'minimal' | 'guided';
     }
   ): Promise<{ response: string; source: 'gemini' | 'fallback'; modelUsed: string }> {
     try {
@@ -136,6 +137,7 @@ export class AiWorkerClient {
         active_axioms: options?.activeAxioms,
         model_name: options?.modelName || undefined,
         temperature: options?.temperature,
+        prompt_mode: options?.promptMode || 'guided',
       });
       return {
         response: response.data.response,
@@ -203,6 +205,35 @@ export class AiWorkerClient {
     }
   }
 
+  static async spatialUtter(payload: {
+    speaker: ISpatialAgentContext;
+    distance: number;
+    shared_entities?: string[];
+    recent_dialogue?: Array<{ sender: string; text: string }>;
+  }): Promise<{ message: string; offered_axiom?: string | null; energy_offer?: number; source: string }> {
+    const response = await client.post('/api/spatial-utter', payload);
+    return response.data;
+  }
+
+  static async spatialRespond(payload: {
+    listener: ISpatialAgentContext;
+    speaker_name: string;
+    incoming_message: string;
+    offered_axiom?: string | null;
+    distance: number;
+    shared_entities?: string[];
+  }): Promise<{
+    message: string;
+    accepted_axiom: boolean;
+    counter_axiom?: string | null;
+    energy_offer?: number;
+    recommended_joint_action?: string;
+    source: string;
+  }> {
+    const response = await client.post('/api/spatial-respond', payload);
+    return response.data;
+  }
+
 
   /**
    * Health check for inference microservice
@@ -214,5 +245,20 @@ export class AiWorkerClient {
     } catch {
       return false;
     }
+  }
+
+  static async cognitionReflect(payload: Record<string, any>): Promise<any> {
+    const res = await client.post('/api/cognition/reflect', payload);
+    return res.data;
+  }
+
+  static async cognitionUtter(payload: Record<string, any>): Promise<any> {
+    const res = await client.post('/api/cognition/utter', payload);
+    return res.data;
+  }
+
+  static async cognitionRespond(payload: Record<string, any>): Promise<any> {
+    const res = await client.post('/api/cognition/respond', payload);
+    return res.data;
   }
 }

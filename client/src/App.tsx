@@ -10,13 +10,14 @@ import { ExportModal } from './components/ExportModal';
 import { InterventionModal } from './components/InterventionModal';
 import { AgentKnowledgeView } from './components/AgentKnowledgeView';
 import { SpatialArenaView } from './components/SpatialArenaView';
+import { WorldV2View } from './components/world/WorldV2View';
 import { useDialecticSocket } from './hooks/useDialecticSocket';
 import { ISession } from './types';
 import { AlertCircle } from 'lucide-react';
 
 export const App: React.FC = () => {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'arena' | 'knowledge' | 'spatial'>('arena');
+  const [activeTab, setActiveTab] = useState<'arena' | 'knowledge' | 'spatial' | 'world_v2'>('arena');
   const [isNewModalOpen, setIsNewModalOpen] = useState<boolean>(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState<boolean>(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
@@ -100,8 +101,10 @@ export const App: React.FC = () => {
       agentB: { name: string; corePremise: string; privateBrief?: string; worldLore?: string; colorTheme: string; modelName?: string; temperature?: number };
       extraAgents?: Array<{ id?: string; name: string; corePremise: string; privateBrief?: string; worldLore?: string; colorTheme: string }>;
     };
-    epistemicRules?: { socraticOnly: boolean; citeMemory: boolean; strictFalsification: boolean; maxWords?: number; disableMemoryRecall?: boolean };
+    epistemicRules?: { socraticOnly: boolean; citeMemory: boolean; strictFalsification: boolean; maxWords?: number; disableMemoryRecall?: boolean; disableReflection?: boolean; channelNoiseRate?: number; messageDelayTurns?: number };
     shockConfig?: { enabled: boolean; everyNTurns: number; shockPrompt?: string };
+    promptMode?: 'minimal' | 'guided';
+    topology?: 'all_to_all' | 'ring' | 'star' | 'bottleneck' | 'pairwise_random';
     worldLoreMode?: 'shared' | 'asymmetric';
     sharedWorldLore?: string;
   }) => {
@@ -254,6 +257,11 @@ export const App: React.FC = () => {
         {/* Tab 2: 2D Interactive Spatial World Arena */}
         {activeTab === 'spatial' && (
           <SpatialArenaView session={session} />
+        )}
+
+        {/* Tab 3: Synthetica v2 Headless World Lab */}
+        {activeTab === 'world_v2' && (
+          <WorldV2View />
         )}
 
         {/* Tab 3: Agent Knowledge Dossier */}

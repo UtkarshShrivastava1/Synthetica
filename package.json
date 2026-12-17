@@ -4,8 +4,8 @@
   "description": "Synthetica Multi-Agent Dialectic Workspace",
   "private": true,
   "scripts": {
-    "dev": "concurrently -p \"[{name}]\" -n \"ai_worker,server,client\" -c \"cyan,magenta,green\" \"cd ai_worker && venv\\Scripts\\python.exe run.py\" \"cd server && npm run dev\" \"cd client && npm run dev\"",
-    "dev:worker": "cd ai_worker && venv\\Scripts\\python.exe run.py",
+    "dev": "concurrently -p \"[{name}]\" -n \"ai_worker,server,client\" -c \"cyan,magenta,green\" \"node scripts/run-worker.mjs\" \"cd server && npm run dev\" \"cd client && npm run dev\"",
+    "dev:worker": "node scripts/run-worker.mjs",
     "dev:server": "cd server && npm run dev",
     "dev:client": "cd client && npm run dev",
     "build": "concurrently -n \"server,client\" -c \"magenta,green\" \"cd server && npm run build\" \"cd client && npm run build\""

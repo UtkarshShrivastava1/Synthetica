@@ -112,6 +112,17 @@ export interface SpatialOrganism {
     timer: number;
   };
   lastInteractionTime?: number;
+  parentId?: string;
+  generation: number;
+  status: 'ALIVE' | 'DECEASED';
+  lastPrediction?: {
+    metric: 'energy' | 'health';
+    expectedDelta: number;
+    prevValue: number;
+    axiomText?: string;
+  } | null;
+  predictionErrors: number[];
+  axiomConfidences: Record<string, number>;
 }
 
 export interface InterOrganismDialogue {
@@ -213,6 +224,11 @@ const createOrganismInstance = (
   knownAxioms: initialAxiom ? [initialAxiom] : [],
   discoveredEntityIds: new Set<string>(),
   commCooldown: 0,
+  generation: 1,
+  status: 'ALIVE',
+  lastPrediction: null,
+  predictionErrors: [],
+  axiomConfidences: initialAxiom ? { [initialAxiom]: 0.65 } : {},
 });
 
 export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) => {
@@ -282,6 +298,8 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
 
   // Particles & Floating Notifications
   const particlesRef = useRef<CanvasParticle[]>([]);
+  // Persistent World Write-Primitives: Signal Beacons (DROP_SIGNAL)
+  const signalBeaconsRef = useRef<Array<{ id: string; x: number; y: number; text: string; authorId: string; strength: number }>>([]);
 
   // Terrarium Ambient Spores / Fireflies Drifting Across the Biosphere
   const ambientSporesRef = useRef<
@@ -843,17 +861,51 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
             sapience: agent.sapience,
             epoch: agent.epoch,
           },
-          recent_axioms: axioms.slice(-4).map((a) => a.text),
+          recent_axioms: agent.knownAxioms.slice(-4),
         }),
       });
 
       const data = await res.json();
       if (data.success && data.data) {
-        const { monologue, new_axiom, delta_state, recommended_action } = data.data;
+        const { monologue, new_axiom, prediction, delta_state, recommended_action } = data.data;
+
+        // B5: Closed-Loop Prediction Error evaluation against previous prediction
+        if (agent.lastPrediction) {
+          const lp = agent.lastPrediction;
+          const currentVal = lp.metric === 'health' ? agent.health : agent.energy;
+          const actualDelta = currentVal - lp.prevValue;
+          const err = Math.abs(actualDelta - lp.expectedDelta);
+          agent.predictionErrors.push(err);
+          if (agent.predictionErrors.length > 20) agent.predictionErrors.shift();
+
+          if (lp.axiomText) {
+            const curConf = agent.axiomConfidences[lp.axiomText] ?? 0.6;
+            const nextConf = err < 8 ? Math.min(1.0, curConf + 0.08) : Math.max(0.1, curConf - 0.15);
+            agent.axiomConfidences[lp.axiomText] = Number(nextConf.toFixed(2));
+            if (nextConf < 0.25) {
+              agent.knownAxioms = agent.knownAxioms.filter((a) => a !== lp.axiomText);
+            }
+          }
+        }
+
+        // Store new prediction for next reflection tick
+        if (prediction && typeof prediction.expected_delta === 'number') {
+          const metric = prediction.metric === 'health' ? 'health' : 'energy';
+          agent.lastPrediction = {
+            metric,
+            expectedDelta: prediction.expected_delta,
+            prevValue: metric === 'health' ? agent.health : agent.energy,
+            axiomText: new_axiom || agent.knownAxioms[agent.knownAxioms.length - 1],
+          };
+        }
 
         if (monologue) setInnerMonologue(monologue);
 
         if (new_axiom) {
+          if (!agent.knownAxioms.includes(new_axiom)) {
+            agent.knownAxioms.push(new_axiom);
+            agent.axiomConfidences[new_axiom] = 0.6;
+          }
           setAxioms((prev) => [
             {
               id: `ax-${Date.now()}`,
@@ -876,9 +928,49 @@ export const SpatialArenaView: React.FC<SpatialArenaViewProps> = ({ session }) =
           if (delta_state.sapience) agent.sapience = Math.max(0, Math.min(100, agent.sapience + delta_state.sapience));
         }
 
-        // Apply action intent if autonomous
+        // Apply action intent + B4/B6 world write-primitives if autonomous
         if (recommended_action && controlMode === 'auto' && awakeningPhaseRef.current === 'ACTIVE') {
-          if (recommended_action.action === 'FORAGE_FOOD') {
+          if (recommended_action.action === 'DROP_SIGNAL') {
+            signalBeaconsRef.current.push({
+              id: `sig-${Date.now()}`,
+              x: agent.x,
+              y: agent.y,
+              text: new_axiom ? new_axiom.slice(0, 42) : `${agent.name} beacon`,
+              authorId: agent.id,
+              strength: 1.0,
+            });
+            spawnParticles(agent.x, agent.y, 8, '#a855f7', 'SIGNAL DROPPED');
+          } else if (recommended_action.action === 'TRANSFER_ENERGY' && agent.energy > 50) {
+            const peer = agentsRef.current.find(
+              (o) => o.id !== agent.id && o.status === 'ALIVE' && Math.hypot(o.x - agent.x, o.y - agent.y) < 180
+            );
+            if (peer) {
+              const gift = 15;
+              agent.energy = Math.max(10, agent.energy - gift);
+              peer.energy = Math.min(100, peer.energy + gift);
+              spawnParticles(peer.x, peer.y, 10, '#10b981', `+${gift} ENERGY`);
+            }
+          } else if (recommended_action.action === 'REPRODUCE' && agent.energy > 88 && agent.health > 75 && agentsRef.current.length < 10) {
+            agent.energy -= 45;
+            const childId = `Org-G${agent.generation + 1}-${Date.now().toString().slice(-3)}`;
+            const child = createOrganismInstance(
+              childId,
+              `${agent.name.split('-')[0]}-G${agent.generation + 1}`,
+              agent.species,
+              agent.colorTheme,
+              agent.x + (Math.random() - 0.5) * 40,
+              agent.y + (Math.random() - 0.5) * 40,
+              Math.random() * Math.PI * 2
+            );
+            child.parentId = agent.id;
+            child.generation = agent.generation + 1;
+            child.fovRadius = Math.round(agent.fovRadius * (0.9 + Math.random() * 0.2));
+            child.maxSpeed = Number((agent.maxSpeed * (0.95 + Math.random() * 0.1)).toFixed(2));
+            child.knownAxioms = agent.knownAxioms.filter((ax) => (agent.axiomConfidences[ax] ?? 0.6) >= 0.55).slice(-4);
+            agentsRef.current.push(child);
+            setActiveOrganismsCount(agentsRef.current.length);
+            spawnParticles(child.x, child.y, 14, '#22d3ee', `GEN ${child.generation} BORN`);
+          } else if (recommended_action.action === 'FORAGE_FOOD') {
             agent.motorIntent = 'FORAGING';
           } else if (recommended_action.action === 'APPROACH' && perceivedEntities.length > 0) {
             const target = perceivedEntities[0].entity;

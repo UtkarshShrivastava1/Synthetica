@@ -1,7 +1,7 @@
 import { Server as SocketIOServer } from 'socket.io';
 import { DialecticSession, IDialecticSession, RawTurn, AgentReflection } from '../models';
 import { AiWorkerClient } from './aiWorkerClient';
-import { VectorStoreService } from './vectorStore';
+import { VectorStoreService, cosineSimilarity } from './vectorStore';
 
 const CONVERGENCE_THRESHOLD = parseFloat(process.env.CONVERGENCE_THRESHOLD || '0.85');
 const CONSECUTIVE_CONVERGENCE_TURNS = parseInt(process.env.CONSECUTIVE_CONVERGENCE_TURNS || '2', 10);
@@ -353,11 +353,16 @@ export class DialecticOrchestrator {
       const speakerConfig = activeSpeaker;
       const counterpartLastMessage = lastTurn ? lastTurn.message : session.topic;
 
-      // Fetch active axioms for adversarial axiom referencing/challenging (excluding seeded lore)
+      // A1: Subjective Epistemology — only fetch axioms discovered by speaker OR explicitly heard by speaker
       const activeAxiomsDb = await AgentReflection.find({
         sessionId,
         agentId: { $ne: 'oracle' },
         isLoreMemory: { $ne: true },
+        $or: [
+          { agentId: speakerId },
+          { knownBy: speakerId },
+          { visibility: 'public' },
+        ],
       })
         .sort({ turnIndex: -1 })
         .limit(8)
@@ -366,9 +371,20 @@ export class DialecticOrchestrator {
       const activeAxioms = activeAxiomsDb.reverse().map((a) => ({
         turnIndex: a.turnIndex,
         agentId: a.agentId,
-        insight: a.insight,
+        insight:
+          a.agentId === speakerId
+            ? `[SELF-DISCOVERED] ${a.insight}`
+            : `[HEARD FROM ${a.agentId}] ${a.insight}`,
         axiomStatus: a.axiomStatus || 'active',
       }));
+
+      // If speaker is hearing lastTurn from another agent, mark that turn's reflection as heard by speakerId
+      if (lastTurn && lastTurn.sender !== 'oracle' && lastTurn.sender !== speakerId) {
+        await AgentReflection.updateOne(
+          { sessionId, turnIndex: lastTurn.turnIndex, agentId: lastTurn.sender },
+          { $addToSet: { knownBy: speakerId }, $set: { visibility: 'shared' } }
+        );
+      }
 
       // 2. Step 1: Context Vectorization
       io.to(sessionId).emit('turn:thinking', {
@@ -391,7 +407,8 @@ export class DialecticOrchestrator {
           sessionId,
           speakerId,
           counterpartEmbedding,
-          3
+          3,
+          turnIndex
         );
       }
 
@@ -402,9 +419,50 @@ export class DialecticOrchestrator {
         turnIndex,
       });
 
-      const recentTurnsPayload = recentTurnsDb.map((t) => ({
+      // A2: Epistemic Topology — filter visible turns to connected neighbors
+      const topology = session.topology || 'all_to_all';
+      const speakerIdx = roster.findIndex((r) => r.id === speakerId);
+      const isConnectedNeighbor = (senderId: string): boolean => {
+        if (senderId === 'oracle' || senderId === speakerId) return true;
+        if (topology === 'all_to_all' || roster.length <= 2) return true;
+        const senderIdx = roster.findIndex((r) => r.id === senderId);
+        if (senderIdx < 0 || speakerIdx < 0) return true;
+        if (topology === 'ring') {
+          const prev = (speakerIdx - 1 + roster.length) % roster.length;
+          const next = (speakerIdx + 1) % roster.length;
+          return senderIdx === prev || senderIdx === next;
+        }
+        if (topology === 'star') {
+          return speakerId === 'agent_a' || senderId === 'agent_a';
+        }
+        if (topology === 'bottleneck') {
+          if (speakerId === 'agent_b' || senderId === 'agent_b') return true;
+          return false;
+        }
+        if (topology === 'pairwise_random') {
+          const chosen = (turnIndex + speakerIdx) % roster.length;
+          return senderIdx === chosen;
+        }
+        return true;
+      };
+
+      // A6: Asynchronous message delay + topology neighbor filtering
+      const delayTurns = Math.max(0, Number(session.epistemicRules?.messageDelayTurns || 0));
+      const delayedPool = delayTurns > 0 ? recentTurnsDb.slice(0, Math.max(0, recentTurnsDb.length - delayTurns)) : recentTurnsDb;
+      const visibleTurns = delayedPool.filter((t) => isConnectedNeighbor(t.sender));
+
+      const noiseRate = Math.max(0, Math.min(0.4, Number(session.epistemicRules?.channelNoiseRate || 0)));
+      const applyChannelNoise = (msg: string): string => {
+        if (noiseRate <= 0) return msg;
+        return msg
+          .split(/\s+/)
+          .map((w) => (Math.random() < noiseRate ? '[...]' : w))
+          .join(' ');
+      };
+
+      const recentTurnsPayload = visibleTurns.map((t) => ({
         sender: t.sender,
-        message: t.message,
+        message: applyChannelNoise(t.message),
       }));
 
       const memoryInsights = retrievedMemories.map((m) => m.insight);
@@ -428,9 +486,19 @@ export class DialecticOrchestrator {
           activeAxioms,
           modelName: speakerConfig.modelName,
           temperature: speakerConfig.temperature,
+          promptMode: session.promptMode || 'guided',
         }
       );
-      const generatedResponse = deliberateResult.response;
+
+      // A6: Hard server-side word cap enforcement
+      let generatedResponse = deliberateResult.response;
+      const hardWordCap = Number(session.epistemicRules?.maxWords || 0);
+      if (hardWordCap > 0) {
+        const words = generatedResponse.trim().split(/\s+/);
+        if (words.length > hardWordCap) {
+          generatedResponse = words.slice(0, hardWordCap).join(' ') + ' [TRUNCATED]';
+        }
+      }
 
       // Save raw turn to DB
       const newTurn = await RawTurn.create({
@@ -466,23 +534,73 @@ export class DialecticOrchestrator {
         turnIndex,
       });
 
-      const reflectionData = await AiWorkerClient.reflect(
-        speakerId,
-        speakerConfig.corePremise,
-        counterpartLastMessage,
-        generatedResponse,
-        {
-          epistemicRules: session.epistemicRules as Record<string, any> | undefined,
-          activeAxioms,
-        }
-      );
+      const reflectionData = session.epistemicRules?.disableReflection
+        ? {
+            insight: generatedResponse.slice(0, 140),
+            deltaStance: 'Reflection disabled (ablation mode).',
+            convergenceScore: 0.5,
+            noveltyScore: 0.5,
+            rigorScore: 0.5,
+            ruleCompliance: true,
+            refereeCritique: 'Reflection bypassed.',
+            axiomChallenge: null,
+          }
+        : await AiWorkerClient.reflect(
+            speakerId,
+            speakerConfig.corePremise,
+            counterpartLastMessage,
+            generatedResponse,
+            {
+              epistemicRules: session.epistemicRules as Record<string, any> | undefined,
+              activeAxioms,
+            }
+          );
 
-      // 6. Step 5: Embed Reflection & Persist
+      // 6. Step 5: Embed Reflection & Compute Objective Vector Metrics (A3)
       let reflectionEmbedding: number[] = [];
+      let turnEmbedding: number[] = [];
       try {
-        reflectionEmbedding = await AiWorkerClient.embed(reflectionData.insight);
+        [reflectionEmbedding, turnEmbedding] = await Promise.all([
+          AiWorkerClient.embed(reflectionData.insight),
+          AiWorkerClient.embed(generatedResponse),
+        ]);
       } catch {
         reflectionEmbedding = counterpartEmbedding; // fallback
+        turnEmbedding = counterpartEmbedding;
+      }
+
+      // Cross-agent semantic alignment (cosine between speaker's turn & counterpart's last turn)
+      const rawAlign =
+        turnEmbedding.length > 0 && counterpartEmbedding.length > 0
+          ? cosineSimilarity(turnEmbedding, counterpartEmbedding)
+          : 0.5;
+      const semanticAlignment = Number(Math.max(0, Math.min(1, (rawAlign + 1) / 2)).toFixed(3));
+
+      // Self-repetition / novelty (1 - max cosine against speaker's last 5 reflections)
+      const ownPrior = await AgentReflection.find({ sessionId, agentId: speakerId, isLoreMemory: { $ne: true } })
+        .sort({ turnIndex: -1 })
+        .limit(5)
+        .select('embedding')
+        .lean();
+      let maxSelfSim = 0;
+      for (const p of ownPrior) {
+        if (p.embedding?.length) {
+          maxSelfSim = Math.max(maxSelfSim, cosineSimilarity(reflectionEmbedding, p.embedding));
+        }
+      }
+      const selfNovelty = Number(Math.max(0, Math.min(1, 1 - Math.max(0, maxSelfSim))).toFixed(3));
+
+      // Stance drift from initial corePremise
+      let stanceDrift = 0.2;
+      try {
+        const premiseEmb = await AiWorkerClient.embed(speakerConfig.corePremise);
+        if (premiseEmb.length > 0 && reflectionEmbedding.length > 0) {
+          stanceDrift = Number(
+            Math.max(0, Math.min(1, 1 - Math.max(0, cosineSimilarity(reflectionEmbedding, premiseEmb)))).toFixed(3)
+          );
+        }
+      } catch {
+        stanceDrift = 0.2;
       }
 
       const newReflection = await AgentReflection.create({
@@ -497,6 +615,15 @@ export class DialecticOrchestrator {
         ruleCompliance: reflectionData.ruleCompliance ?? true,
         refereeCritique: reflectionData.refereeCritique ?? '',
         axiomStatus: 'active',
+        visibility: 'private',
+        knownBy: [speakerId],
+        confidence: 0.6,
+        supportCount: 0,
+        contradictionCount: 0,
+        lastRecalledTurn: turnIndex,
+        semanticAlignment,
+        selfNovelty,
+        stanceDrift,
         embedding: reflectionEmbedding,
         createdAt: new Date(),
       });
@@ -515,66 +642,87 @@ export class DialecticOrchestrator {
         ruleCompliance: newReflection.ruleCompliance,
         refereeCritique: newReflection.refereeCritique,
         axiomStatus: newReflection.axiomStatus,
+        confidence: newReflection.confidence,
+        semanticAlignment,
+        selfNovelty,
+        stanceDrift,
         createdAt: newReflection.createdAt,
       });
 
-      // Apply adversarial axiom challenge/deprecation if triggered by reflection
+      // Apply adversarial axiom challenge/deprecation + confidence decay (A5)
       if (
         reflectionData.axiomChallenge &&
         (reflectionData.axiomChallenge.action === 'challenge' ||
           reflectionData.axiomChallenge.action === 'deprecate')
       ) {
-        const nextStatus =
-          reflectionData.axiomChallenge.action === 'deprecate' ? 'deprecated' : 'challenged';
-        const updatedAxiom = await AgentReflection.findOneAndUpdate(
-          { sessionId, turnIndex: reflectionData.axiomChallenge.targetTurnIndex },
-          {
-            axiomStatus: nextStatus,
-            challengedBy: speakerId,
-            challengeReason: reflectionData.axiomChallenge.reason,
-          },
-          { new: true }
-        );
-        if (updatedAxiom) {
+        const targetAxiom = await AgentReflection.findOne({
+          sessionId,
+          turnIndex: reflectionData.axiomChallenge.targetTurnIndex,
+        });
+        if (targetAxiom) {
+          const nextConf = Math.max(0, (targetAxiom.confidence ?? 0.6) - 0.15);
+          const nextStatus =
+            reflectionData.axiomChallenge.action === 'deprecate' || nextConf < 0.25
+              ? 'deprecated'
+              : 'challenged';
+          targetAxiom.confidence = Number(nextConf.toFixed(2));
+          targetAxiom.contradictionCount = (targetAxiom.contradictionCount || 0) + 1;
+          targetAxiom.axiomStatus = nextStatus;
+          targetAxiom.challengedBy = speakerId;
+          targetAxiom.challengeReason = reflectionData.axiomChallenge.reason;
+          await targetAxiom.save();
+
           io.to(sessionId).emit('axiom:updated', {
             sessionId,
-            turnIndex: updatedAxiom.turnIndex,
-            axiomStatus: updatedAxiom.axiomStatus,
-            challengedBy: updatedAxiom.challengedBy,
-            challengeReason: updatedAxiom.challengeReason,
+            turnIndex: targetAxiom.turnIndex,
+            axiomStatus: targetAxiom.axiomStatus,
+            challengedBy: targetAxiom.challengedBy,
+            challengeReason: targetAxiom.challengeReason,
           });
         }
       }
 
-      // 7. Update Session Metrics & State
+      // 7. Update Session Metrics & State (re-read latest status to avoid clobbering concurrent pause/abort)
       const nextTurnIndex = turnIndex + 1;
       const allReflections = await AgentReflection.find({ sessionId, isLoreMemory: { $ne: true } }).select('convergenceScore').lean();
       const avgScore =
         allReflections.reduce((acc, r) => acc + r.convergenceScore, 0) / (allReflections.length || 1);
 
-      const isHighScore = reflectionData.convergenceScore >= CONVERGENCE_THRESHOLD;
+      // Composite convergence check: requires LLM consensus + objective semantic alignment + healthy novelty
+      const isHighScore =
+        reflectionData.convergenceScore >= CONVERGENCE_THRESHOLD &&
+        semanticAlignment >= 0.72 &&
+        selfNovelty >= 0.12;
       const consecutiveHighScores = isHighScore ? (session.metrics.consecutiveHighScores || 0) + 1 : 0;
+      const computedAvgScore = Number(avgScore.toFixed(3));
 
-      session.currentTurn = nextTurnIndex;
-      session.metrics.avgConvergenceScore = Number(avgScore.toFixed(3));
-      session.metrics.consecutiveHighScores = consecutiveHighScores;
+      const latestSession = await DialecticSession.findById(sessionId).select('status').lean();
+      const externalStop = !latestSession || latestSession.status === 'PAUSED' || latestSession.status === 'FAILED';
 
-      // 8. Convergence Check
+      const baseUpdate: Record<string, any> = {
+        currentTurn: nextTurnIndex,
+        'metrics.avgConvergenceScore': computedAvgScore,
+        'metrics.consecutiveHighScores': consecutiveHighScores,
+      };
+
+      // 8. Convergence / Exhaustion / Step Check
       if (consecutiveHighScores >= CONSECUTIVE_CONVERGENCE_TURNS) {
-        session.status = 'CONVERGED';
-        await session.save();
+        await DialecticSession.findByIdAndUpdate(sessionId, {
+          $set: { ...baseUpdate, status: 'CONVERGED' },
+        });
         io.to(sessionId).emit('session:ended', {
           sessionId,
           reason: 'CONVERGED',
           finalTurn: nextTurnIndex,
-          avgConvergenceScore: session.metrics.avgConvergenceScore,
+          avgConvergenceScore: computedAvgScore,
         });
         return;
       }
 
       if (nextTurnIndex >= session.maxTurns) {
-        session.status = 'EXHAUSTED';
-        await session.save();
+        await DialecticSession.findByIdAndUpdate(sessionId, {
+          $set: { ...baseUpdate, status: 'EXHAUSTED' },
+        });
         io.to(sessionId).emit('session:ended', {
           sessionId,
           reason: 'EXHAUSTED',
@@ -584,20 +732,21 @@ export class DialecticOrchestrator {
       }
 
       if (isStepMode) {
-        session.status = 'PAUSED';
-        await session.save();
+        await DialecticSession.findByIdAndUpdate(sessionId, {
+          $set: { ...baseUpdate, status: externalStop ? latestSession?.status || 'PAUSED' : 'PAUSED' },
+        });
         io.to(sessionId).emit('session:status', {
           sessionId,
-          status: 'PAUSED',
+          status: externalStop ? latestSession?.status || 'PAUSED' : 'PAUSED',
           currentTurn: nextTurnIndex,
         });
         return;
       }
 
-      await session.save();
+      await DialecticSession.findByIdAndUpdate(sessionId, { $set: baseUpdate });
 
-      // Schedule subsequent turn if running
-      if (session.status === 'RUNNING') {
+      // Schedule subsequent turn only if latest DB status is still RUNNING
+      if (!externalStop && latestSession?.status === 'RUNNING') {
         this.scheduleNextTurn(sessionId, io, TURN_DELAY_MS);
       }
     } catch (error: any) {

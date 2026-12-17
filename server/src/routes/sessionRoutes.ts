@@ -107,6 +107,8 @@ sessionRouter.post('/', async (req: Request, res: Response) => {
       agentConfig,
       epistemicRules,
       shockConfig,
+      promptMode = 'guided',
+      topology = 'all_to_all',
       worldLoreMode = 'shared',
       sharedWorldLore = '',
     } = req.body;
@@ -169,6 +171,8 @@ sessionRouter.post('/', async (req: Request, res: Response) => {
       },
       epistemicRules: epistemicRules || {},
       shockConfig: shockConfig || { enabled: false, everyNTurns: 4, shockPrompt: '' },
+      promptMode: promptMode === 'minimal' ? 'minimal' : 'guided',
+      topology,
       worldLoreMode,
       worldLoreChunksCount: 0,
       metrics: {
@@ -584,6 +588,46 @@ sessionRouter.get('/:id/agent-knowledge/:agentId', async (req: Request, res: Res
         interventionsWitnessed: interventions.length,
       },
     });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// 4-Way Scientific Ablation Runner: forks seed session into Full, Amnesia, No-Reflection, and Minimal-Prompt variants
+sessionRouter.post('/:id/ablation', async (req: Request, res: Response) => {
+  try {
+    const source = await DialecticSession.findById(req.params.id).lean();
+    if (!source) {
+      return res.status(404).json({ success: false, error: 'Source session not found' });
+    }
+
+    const variants = [
+      { label: 'Full System', rules: { ...(source.epistemicRules || {}), disableMemoryRecall: false, disableReflection: false }, promptMode: 'guided' as const },
+      { label: 'Amnesia (No Vector Memory)', rules: { ...(source.epistemicRules || {}), disableMemoryRecall: true, disableReflection: false }, promptMode: 'guided' as const },
+      { label: 'No Reflection', rules: { ...(source.epistemicRules || {}), disableMemoryRecall: false, disableReflection: true }, promptMode: 'guided' as const },
+      { label: 'Strict Minimal Prompt', rules: { ...(source.epistemicRules || {}), disableMemoryRecall: false, disableReflection: false }, promptMode: 'minimal' as const },
+    ];
+
+    const created = await Promise.all(
+      variants.map((v) =>
+        DialecticSession.create({
+          topic: `${source.topic} [Ablation: ${v.label}]`,
+          maxTurns: source.maxTurns,
+          currentTurn: 0,
+          status: 'INITIALIZING',
+          agentConfig: source.agentConfig,
+          epistemicRules: v.rules,
+          shockConfig: source.shockConfig,
+          promptMode: v.promptMode,
+          topology: source.topology || 'all_to_all',
+          parentSessionId: req.params.id,
+          forkedFromTurn: 0,
+          metrics: { avgConvergenceScore: 0, consecutiveHighScores: 0 },
+        })
+      )
+    );
+
+    res.status(201).json({ success: true, count: created.length, data: created });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }

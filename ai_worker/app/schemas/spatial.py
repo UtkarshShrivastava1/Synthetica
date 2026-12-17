@@ -21,8 +21,11 @@ class SpatialReflectRequest(BaseModel):
     recent_axioms: List[str] = Field(default_factory=list, description="Previously discovered spatial axioms")
 
 class SpatialReflectResponse(BaseModel):
-    monologue: str = Field(..., description="Inner conscious voice reflecting on the 2D spatial surroundings")
-    new_axiom: str = Field(..., description="A discovered fundamental truth or rule regarding this physical reality")
+    monologue: str = Field(..., description="Inner conscious voice or factual observation reflecting on surroundings")
+    new_axiom: str = Field(..., description="A discovered hypothesis or rule regarding this physical reality")
+    observation: Optional[str] = Field(default="", description="Factual telemetry change observation")
+    prediction: Optional[Dict[str, Any]] = Field(default=None, description="Quantitative next-tick prediction {target_id, metric, expected_delta}")
+    belief_update: Optional[str] = Field(default="", description="Concise belief update")
     delta_state: Dict[str, float] = Field(
         default_factory=lambda: {"curiosity": 0.0, "fear": 0.0, "stability": 0.0},
         description="Changes to internal drives"
@@ -63,4 +66,37 @@ class SpatialInteractResponse(BaseModel):
     shared_insight: str
     synergy_score: float = 0.85
     recommended_joint_action: Optional[str] = None
+
+
+class SpatialUtterRequest(BaseModel):
+    speaker: SpatialAgentContext
+    distance: float = 100.0
+    shared_entities: List[str] = Field(default_factory=list)
+    recent_dialogue: List[Dict[str, str]] = Field(default_factory=list)
+
+
+class SpatialUtterResponse(BaseModel):
+    message: str
+    offered_axiom: Optional[str] = None
+    energy_offer: float = 0.0
+    source: str = "gemini"
+
+
+class SpatialRespondRequest(BaseModel):
+    listener: SpatialAgentContext
+    speaker_name: str
+    incoming_message: str
+    offered_axiom: Optional[str] = None
+    distance: float = 100.0
+    shared_entities: List[str] = Field(default_factory=list)
+
+
+class SpatialRespondResponse(BaseModel):
+    message: str
+    accepted_axiom: bool = False
+    counter_axiom: Optional[str] = None
+    energy_offer: float = 0.0
+    recommended_joint_action: Optional[str] = None
+    source: str = "gemini"
+
 

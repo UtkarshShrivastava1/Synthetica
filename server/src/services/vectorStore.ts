@@ -6,7 +6,7 @@ export interface ISimilarMemory {
   similarityScore: number;
 }
 
-function cosineSimilarity(a: number[], b: number[]): number {
+export function cosineSimilarity(a: number[], b: number[]): number {
   if (!a || !b || a.length !== b.length || a.length === 0) return 0;
   let dotProduct = 0;
   let normA = 0;
@@ -28,7 +28,8 @@ export class VectorStoreService {
     sessionId: string,
     agentId: string,
     queryVector: number[],
-    limit: number = 3
+    limit: number = 3,
+    currentTurn: number = 0
   ): Promise<ISimilarMemory[]> {
     // 1. Try MongoDB Atlas $vectorSearch aggregation pipeline
     try {
@@ -69,28 +70,51 @@ export class VectorStoreService {
       console.warn(`[VectorStore] Atlas $vectorSearch not available or failed (${atlasErr.message}). Using local cosine similarity fallback.`);
     }
 
-    // 2. Local cosine similarity fallback across existing agent reflections in this session
+    // 2. Local cosine similarity + confidence + recency decay ranking
     try {
       const priorReflections = await AgentReflection.find({
         sessionId,
         agentId: { $in: [agentId, 'oracle'] },
-      }).select('_id insight embedding').lean();
+        axiomStatus: { $ne: 'deprecated' },
+        $or: [{ confidence: { $gte: 0.25 } }, { confidence: { $exists: false } }],
+      })
+        .select('_id insight embedding confidence turnIndex lastRecalledTurn')
+        .lean();
 
       if (!priorReflections || priorReflections.length === 0) {
         return [];
       }
 
       const scored = priorReflections.map((ref) => {
-        const score = cosineSimilarity(queryVector, ref.embedding);
+        const cos = cosineSimilarity(queryVector, ref.embedding);
+        const conf = typeof ref.confidence === 'number' ? ref.confidence : 0.6;
+        const age = Math.max(0, currentTurn - Math.max(0, ref.turnIndex ?? 0));
+        const recencyDecay = Math.exp(-age / 12);
+        const recallScore = 0.65 * cos + 0.20 * conf + 0.15 * recencyDecay;
         return {
           reflectionId: (ref._id as any).toString(),
           insight: ref.insight,
-          similarityScore: Number(score.toFixed(4)),
+          similarityScore: Number(cos.toFixed(4)),
+          _recallScore: recallScore,
         };
       });
 
-      scored.sort((a, b) => b.similarityScore - a.similarityScore);
-      return scored.slice(0, limit);
+      scored.sort((a, b) => b._recallScore - a._recallScore);
+      const top = scored.slice(0, limit);
+
+      // Update lastRecalledTurn on recalled memories
+      if (top.length > 0 && currentTurn >= 0) {
+        await AgentReflection.updateMany(
+          { _id: { $in: top.map((m) => m.reflectionId) } },
+          { $set: { lastRecalledTurn: currentTurn } }
+        ).catch(() => {});
+      }
+
+      return top.map(({ reflectionId, insight, similarityScore }) => ({
+        reflectionId,
+        insight,
+        similarityScore,
+      }));
     } catch (err: any) {
       console.error(`[VectorStore] Local similarity fallback failed: ${err.message}`);
       return [];

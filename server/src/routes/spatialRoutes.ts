@@ -1,8 +1,28 @@
 import { Router, Request, Response } from 'express';
 import { AiWorkerClient } from '../services/aiWorkerClient';
 import { DialecticSession, RawTurn } from '../models';
+import { runHeadlessSpatialSimulation } from '../services/spatialEngine';
 
 export const spatialRouter = Router();
+
+/**
+ * POST /api/spatial/headless-run
+ * Runs a deterministic seeded multi-generation spatial simulation on the server
+ */
+spatialRouter.post('/headless-run', async (req: Request, res: Response) => {
+  try {
+    const { seed = 42, ticks = 200, initialOrganisms = 4, nutrientCount = 8 } = req.body || {};
+    const result = runHeadlessSpatialSimulation({
+      seed: Number(seed),
+      ticks: Math.min(2000, Math.max(10, Number(ticks))),
+      initialOrganisms: Math.min(12, Math.max(1, Number(initialOrganisms))),
+      nutrientCount: Math.min(24, Math.max(2, Number(nutrientCount))),
+    });
+    res.json({ success: true, data: result });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
 
 /**
  * POST /api/spatial/reflect
@@ -51,14 +71,59 @@ spatialRouter.post('/interact', async (req: Request, res: Response) => {
       });
     }
 
-    // Call AI Worker for emergent inter-organism communication
-    const interactionResult = await AiWorkerClient.spatialInteract({
+    // Decoupled Sovereign Interaction:
+    // Step 1: Speaker utters with ONLY Speaker's private context
+    const utterRes = await AiWorkerClient.spatialUtter({
       speaker,
-      listener,
       distance: Number(distance) || 100,
       shared_entities: shared_entities || [],
       recent_dialogue: recent_dialogue || [],
     });
+
+    // Step 2: Listener responds with ONLY Listener's private context + heard utterance
+    const respondRes = await AiWorkerClient.spatialRespond({
+      listener,
+      speaker_name: speaker.name,
+      incoming_message: utterRes.message,
+      offered_axiom: utterRes.offered_axiom,
+      distance: Number(distance) || 100,
+      shared_entities: shared_entities || [],
+    });
+
+    // Compute objective synergy externally via embedding cosine similarity
+    let externalSynergy = 0.72;
+    try {
+      const [embA, embB] = await Promise.all([
+        AiWorkerClient.embed(utterRes.message),
+        AiWorkerClient.embed(respondRes.message),
+      ]);
+      if (embA.length > 0 && embA.length === embB.length) {
+        let dot = 0, na = 0, nb = 0;
+        for (let i = 0; i < embA.length; i++) {
+          dot += embA[i] * embB[i];
+          na += embA[i] * embA[i];
+          nb += embB[i] * embB[i];
+        }
+        const cos = na > 0 && nb > 0 ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0.7;
+        externalSynergy = Number(Math.max(0.1, Math.min(1.0, (cos + 1) / 2)).toFixed(3));
+      }
+    } catch {
+      externalSynergy = respondRes.accepted_axiom ? 0.82 : 0.62;
+    }
+
+    const transferred_axioms = [
+      ...(respondRes.accepted_axiom && utterRes.offered_axiom ? [utterRes.offered_axiom] : []),
+      ...(respondRes.counter_axiom ? [respondRes.counter_axiom] : []),
+    ];
+
+    const interactionResult = {
+      speaker_message: utterRes.message,
+      listener_response: respondRes.message,
+      transferred_axioms,
+      shared_insight: `${speaker.name} & ${listener.name} exchanged ${transferred_axioms.length} belief(s) (external synergy ${(externalSynergy * 100).toFixed(0)}%).`,
+      synergy_score: externalSynergy,
+      recommended_joint_action: respondRes.recommended_joint_action || 'COOPERATIVE_FORAGING',
+    };
 
     const recordedTurns: any[] = [];
 

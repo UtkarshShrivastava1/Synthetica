@@ -19,7 +19,12 @@ export interface IEpistemicRules {
   strictFalsification: boolean;
   maxWords?: number;
   disableMemoryRecall?: boolean;
+  disableReflection?: boolean;
+  channelNoiseRate?: number;
+  messageDelayTurns?: number;
 }
+
+export type EpistemicTopology = 'all_to_all' | 'ring' | 'star' | 'bottleneck' | 'pairwise_random';
 
 export interface IShockConfig {
   enabled: boolean;
@@ -41,6 +46,8 @@ export interface IDialecticSession extends Document {
   };
   epistemicRules?: IEpistemicRules;
   shockConfig?: IShockConfig;
+  promptMode?: 'minimal' | 'guided';
+  topology?: EpistemicTopology;
   worldLoreMode?: 'shared' | 'asymmetric';
   worldLoreChunksCount?: number;
   parentSessionId?: string;
@@ -70,6 +77,9 @@ const EpistemicRulesSchema = new Schema<IEpistemicRules>({
   strictFalsification: { type: Boolean, default: false },
   maxWords: { type: Number },
   disableMemoryRecall: { type: Boolean, default: false },
+  disableReflection: { type: Boolean, default: false },
+  channelNoiseRate: { type: Number, default: 0 },
+  messageDelayTurns: { type: Number, default: 0 },
 }, { _id: false });
 
 const ShockConfigSchema = new Schema<IShockConfig>({
@@ -97,6 +107,12 @@ const DialecticSessionSchema = new Schema<IDialecticSession>(
     },
     epistemicRules: { type: EpistemicRulesSchema, default: () => ({}) },
     shockConfig: { type: ShockConfigSchema, default: () => ({ enabled: false, everyNTurns: 4 }) },
+    promptMode: { type: String, enum: ['minimal', 'guided'], default: 'guided' },
+    topology: {
+      type: String,
+      enum: ['all_to_all', 'ring', 'star', 'bottleneck', 'pairwise_random'],
+      default: 'all_to_all',
+    },
     worldLoreMode: { type: String, enum: ['shared', 'asymmetric'], default: 'shared' },
     worldLoreChunksCount: { type: Number, default: 0 },
     parentSessionId: { type: String, default: null },

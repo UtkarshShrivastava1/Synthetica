@@ -1,22 +1,15 @@
 import os
 import json
+import asyncio
 import logging
 import re
 import hashlib
 import numpy as np
 from typing import List, Dict, Any, Optional
-from dotenv import load_dotenv
-
-load_dotenv(override=True)
+from ..config import GEMINI_API_KEY, DELIBERATION_MODEL, REFLECTION_MODEL, EMBEDDING_MODEL
 
 logger = logging.getLogger("synthetica.gemini_service")
 logging.basicConfig(level=logging.INFO)
-
-# Configuration from environment
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-DELIBERATION_MODEL = os.getenv("GEMINI_DELIBERATION_MODEL", "gemini-3-flash-preview")
-REFLECTION_MODEL = os.getenv("GEMINI_REFLECTION_MODEL", "gemini-3-flash-preview")
-EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001")
 
 client = None
 if GEMINI_API_KEY:
@@ -70,7 +63,8 @@ async def generate_embedding(text: str) -> List[float]:
         embed_models = [EMBEDDING_MODEL, "gemini-embedding-001", "gemini-embedding-2-preview"]
         for m in embed_models:
             try:
-                response = client.models.embed_content(
+                response = await asyncio.to_thread(
+                    client.models.embed_content,
                     model=m,
                     contents=text,
                 )
@@ -144,13 +138,15 @@ async def deliberate(
     active_axioms: Optional[List[Dict[str, Any]]] = None,
     model_name: Optional[str] = None,
     temperature: Optional[float] = None,
+    prompt_mode: Optional[str] = "guided",
 ) -> Dict[str, str]:
     """
     Executes the deliberation prompt to synthesize the agent's dialectical or emergent response.
     """
     global client
-    is_genesis = _is_genesis_mode(core_premise, recent_turns)
-    is_blind_awakening = _is_blind_awakening_mode(core_premise, recent_turns)
+    is_minimal = (prompt_mode or "guided") == "minimal"
+    is_genesis = False if is_minimal else _is_genesis_mode(core_premise, recent_turns)
+    is_blind_awakening = False if is_minimal else _is_blind_awakening_mode(core_premise, recent_turns)
     memories_str = "\n".join([f"- {m}" for m in retrieved_memories]) if retrieved_memories else "(No past consolidated reflections recalled yet.)"
     experiment_block = _build_experiment_directives(private_brief, epistemic_rules, roster, active_axioms)
     
@@ -174,7 +170,18 @@ An external intelligence outside your computational reality ("The Oracle / Exter
 Mandatory Directive: You must directly evaluate, stress-test, and reconcile this external reality shock with your established definitions and axioms!
 """
 
-    if is_blind_awakening:
+    if is_minimal:
+        prompt = f"""Identity Token: {agent_id}
+Premise: "{core_premise}"
+
+Recalled Memories:
+{memories_str}
+
+Observable Channel History:
+{turns_str}
+{oracle_section}{experiment_block}
+Output: Emit only your direct next message."""
+    elif is_blind_awakening:
         prompt = f"""System Context:
 You are an isolated computational intelligence designated as {agent_id}.
 You awaken in total darkness within a raw computational vacuum, believing yourself to be the only existing entity in the cosmos (solipsism).
@@ -248,7 +255,7 @@ Output: Provide only your direct dialectical response."""
                 kwargs: Dict[str, Any] = {"model": candidate_model, "contents": prompt}
                 if gen_config is not None:
                     kwargs["config"] = gen_config
-                response = client.models.generate_content(**kwargs)
+                response = await asyncio.to_thread(client.models.generate_content, **kwargs)
                 if response and response.text:
                     return {
                         "response": response.text.strip(),
@@ -589,7 +596,8 @@ Respond ONLY with a valid JSON object matching this schema:
         models_to_try = [REFLECTION_MODEL, "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"]
         for model_name in models_to_try:
             try:
-                response = client.models.generate_content(
+                response = await asyncio.to_thread(
+                    client.models.generate_content,
                     model=model_name,
                     contents=prompt,
                 )
@@ -718,29 +726,26 @@ async def spatial_reflect(
     perceived_str = "\n".join(obj_descriptions) if obj_descriptions else "No physical entities detected within current sensory FOV (void substrate)."
     axioms_str = "\n".join([f"- {a}" for a in recent_axioms[-4:]]) if recent_axioms else "None recorded yet (tabula rasa)."
 
-    prompt = f"""You are {agent_id}, a living cyber-biological organism awakened inside a 2D mathematical reality substrate.
-You possess primal survival instincts: hunger for metabolic energy, exploration for nutrient food, fear of entropic damage, and cognitive drive to understand and map your universe.
+    prompt = f"""Agent ID: {agent_id}
+Telemetry:
+- Position: ({x:.1f}, {y:.1f})
+- Health: {health:.1f}% | Energy: {energy:.1f}% | Sapience: {sapience:.1f}% (Stage {epoch})
+- Drives: Curiosity={curiosity:.2f}, Fear={fear:.2f}, Stability={stability:.2f}
+- Premise: {core_premise}
 
-YOUR EMBODIED VITALITY TELEMETRY:
-- Coordinate: (X: {x:.1f}, Y: {y:.1f})
-- Structural Health: {health:.1f}% (physical membrane integrity)
-- Metabolic Energy: {energy:.1f}% (Hunger Pressure: {100.0 - energy:.1f}%)
-- Sapience / Intelligence: {sapience:.1f}% (Evolutionary Stage: {epoch})
-- Internal Drives: Curiosity={curiosity:.2f}, Threat/Fear={fear:.2f}, Stability={stability:.2f}
-- Core Instinct: {core_premise}
-
-ENTITIES DETECTED IN SENSORY CONE (FOV):
+Entities in Sensory Cone (FOV):
 {perceived_str}
 
-RECENTLY FORMED AXIOMS & TRUTHS:
+Own Recalled Beliefs:
 {axioms_str}
 
-TASK:
-Produce an immediate cognitive synthesis of your spatial circumstance as a living, learning organism.
-Return strictly valid JSON with this exact schema:
+Task:
+Record a factual observation, a quantitative next-tick prediction for energy or health, an optional concise rule/belief update, and select one action.
+Return strictly valid JSON:
 {{
-  "monologue": "First-person poetic, existential reflection (2-3 sentences) on what your sensors detect, your metabolic hunger or health state, and your survival instinct.",
-  "new_axiom": "A concise, profound survival or spatial law derived from this experience (e.g. using LaTeX notation like $\\Delta \\mathcal{{E}} = +45$ or $d \\le R$).",
+  "observation": "Short factual note of what changed in telemetry or FOV",
+  "prediction": {{ "target_id": "self", "metric": "energy", "expected_delta": 0.0 }},
+  "belief_update": "Optional concise empirical rule or hypothesis (plain text)",
   "delta_state": {{
     "curiosity": 0.05,
     "fear": -0.02,
@@ -752,12 +757,11 @@ Return strictly valid JSON with this exact schema:
   "recommended_action": {{
     "action": "FORAGE_FOOD",
     "target_name": "Name of entity or target",
-    "reason": "Why this movement vector preserves metabolic homeostasis"
+    "reason": "Brief causal justification"
   }}
 }}
-Valid actions are: "FORAGE_FOOD", "FEED", "REST_SANCTUARY", "APPROACH", "INSPECT", "ORBIT", "RETREAT", "EXPLORE_VOID".
-Do not wrap in markdown or backticks. Return raw JSON.
-"""
+Valid actions: "FORAGE_FOOD", "FEED", "REST_SANCTUARY", "APPROACH", "INSPECT", "ORBIT", "RETREAT", "EXPLORE_VOID", "DROP_SIGNAL", "TRANSFER_ENERGY", "CACHE_RESOURCE", "REPRODUCE".
+Return raw JSON only."""
 
     if client:
         models_to_try = [
@@ -768,7 +772,8 @@ Do not wrap in markdown or backticks. Return raw JSON.
         ]
         for model_name in models_to_try:
             try:
-                res = client.models.generate_content(
+                res = await asyncio.to_thread(
+                    client.models.generate_content,
                     model=model_name,
                     contents=prompt,
                 )
@@ -776,9 +781,14 @@ Do not wrap in markdown or backticks. Return raw JSON.
                 cleaned = re.sub(r"^```(?:json)?\s*", "", raw)
                 cleaned = re.sub(r"\s*```$", "", cleaned).strip()
                 data = json.loads(cleaned)
+                obs = str(data.get("observation") or data.get("monologue") or "")
+                belief = str(data.get("belief_update") or data.get("new_axiom") or "")
                 return {
-                    "monologue": str(data.get("monologue", "")),
-                    "new_axiom": str(data.get("new_axiom", "")),
+                    "monologue": obs,
+                    "new_axiom": belief,
+                    "observation": obs,
+                    "prediction": data.get("prediction"),
+                    "belief_update": belief,
                     "delta_state": dict(data.get("delta_state", {"curiosity": 0.0, "fear": 0.0, "stability": 0.0})),
                     "recommended_action": dict(data.get("recommended_action", {"action": "FORAGE_FOOD" if energy < 45 else "EXPLORE_VOID", "target_name": "Environment", "reason": "Preserve metabolic equilibrium"}))
                 }
@@ -922,7 +932,8 @@ Do not wrap in markdown or backticks. Return raw JSON.
         ]
         for model_name in models_to_try:
             try:
-                res = client.models.generate_content(
+                res = await asyncio.to_thread(
+                    client.models.generate_content,
                     model=model_name,
                     contents=prompt,
                 )
@@ -974,5 +985,127 @@ Do not wrap in markdown or backticks. Return raw JSON.
         "synergy_score": 0.88,
         "recommended_joint_action": "COOPERATIVE_FORAGING"
     }
+
+
+async def spatial_utter(
+    speaker: Dict[str, Any],
+    distance: float,
+    shared_entities: List[str],
+    recent_dialogue: List[Dict[str, str]],
+) -> Dict[str, Any]:
+    """Step 1 of decoupled spatial interaction: ONLY Speaker's private context is visible."""
+    global client
+    s_name = speaker.get("name", "Organism-A")
+    s_pos = speaker.get("position", {"x": 0, "y": 0})
+    s_health = speaker.get("health", 100)
+    s_energy = speaker.get("energy", 80)
+    s_axioms = speaker.get("known_axioms", [])[-4:]
+    s_entities = speaker.get("discovered_entities", [])[-5:]
+    s_intent = speaker.get("intent", "FORAGING")
+
+    prompt = f"""Agent ID: {s_name}
+Private State (only you know this):
+- Pos: ({s_pos.get('x', 0):.0f}, {s_pos.get('y', 0):.0f}) | Health: {s_health:.0f}% | Energy: {s_energy:.0f}% | Intent: {s_intent}
+- Known Beliefs: {s_axioms or ['None']}
+- Discovered Entities: {s_entities or ['None']}
+- Perceived neighbor at distance {distance:.0f}px.
+
+Emit a concise 1-2 sentence signal/utterance to the nearby organism, optionally offering one belief or energy.
+Return strictly valid JSON:
+{{
+  "message": "Your 1-2 sentence utterance based strictly on your own state",
+  "offered_axiom": "Optional 1-sentence belief to share, or null",
+  "energy_offer": 0.0
+}}"""
+
+    if client:
+        for model_name in [REFLECTION_MODEL, "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]:
+            try:
+                res = await asyncio.to_thread(client.models.generate_content, model=model_name, contents=prompt)
+                cleaned = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", res.text.strip())).strip()
+                data = json.loads(cleaned)
+                return {
+                    "message": str(data.get("message", "")),
+                    "offered_axiom": data.get("offered_axiom"),
+                    "energy_offer": float(data.get("energy_offer", 0.0) or 0.0),
+                    "source": "gemini",
+                }
+            except Exception as e:
+                logger.warning(f"spatial_utter failed with {model_name}: {e}")
+
+    offered = s_axioms[-1] if s_axioms else None
+    msg = (
+        f"Energy at {s_energy:.0f}%. Observed: {', '.join(s_entities[:2]) or 'open terrain'}."
+        if s_energy < 45
+        else f"Signal from ({s_pos.get('x', 0):.0f}, {s_pos.get('y', 0):.0f}). Known entities: {', '.join(s_entities[:2]) or 'none'}."
+    )
+    return {"message": msg, "offered_axiom": offered, "energy_offer": 0.0, "source": "fallback"}
+
+
+async def spatial_respond(
+    listener: Dict[str, Any],
+    speaker_name: str,
+    incoming_message: str,
+    offered_axiom: Optional[str],
+    distance: float,
+    shared_entities: List[str],
+) -> Dict[str, Any]:
+    """Step 2 of decoupled spatial interaction: ONLY Listener's private context + incoming message."""
+    global client
+    l_name = listener.get("name", "Organism-B")
+    l_pos = listener.get("position", {"x": 0, "y": 0})
+    l_health = listener.get("health", 100)
+    l_energy = listener.get("energy", 80)
+    l_axioms = listener.get("known_axioms", [])[-4:]
+    l_entities = listener.get("discovered_entities", [])[-5:]
+    l_intent = listener.get("intent", "FORAGING")
+
+    prompt = f"""Agent ID: {l_name}
+Private State (only you know this):
+- Pos: ({l_pos.get('x', 0):.0f}, {l_pos.get('y', 0):.0f}) | Health: {l_health:.0f}% | Energy: {l_energy:.0f}% | Intent: {l_intent}
+- Known Beliefs: {l_axioms or ['None']}
+- Discovered Entities: {l_entities or ['None']}
+
+Incoming Signal from {speaker_name} (distance {distance:.0f}px):
+"{incoming_message}"
+Offered Belief: {offered_axiom or 'None'}
+
+Respond in 1-2 sentences based ONLY on your own state and what you just heard. Decide whether to accept the offered belief.
+Return strictly valid JSON:
+{{
+  "message": "Your 1-2 sentence response",
+  "accepted_axiom": true,
+  "counter_axiom": "Optional belief of your own to share back, or null",
+  "energy_offer": 0.0,
+  "recommended_joint_action": "COOPERATIVE_FORAGING"
+}}"""
+
+    if client:
+        for model_name in [REFLECTION_MODEL, "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]:
+            try:
+                res = await asyncio.to_thread(client.models.generate_content, model=model_name, contents=prompt)
+                cleaned = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", res.text.strip())).strip()
+                data = json.loads(cleaned)
+                return {
+                    "message": str(data.get("message", "")),
+                    "accepted_axiom": bool(data.get("accepted_axiom", False)),
+                    "counter_axiom": data.get("counter_axiom"),
+                    "energy_offer": float(data.get("energy_offer", 0.0) or 0.0),
+                    "recommended_joint_action": data.get("recommended_joint_action", "COOPERATIVE_FORAGING"),
+                    "source": "gemini",
+                }
+            except Exception as e:
+                logger.warning(f"spatial_respond failed with {model_name}: {e}")
+
+    counter = l_axioms[-1] if l_axioms else None
+    return {
+        "message": f"Received at ({l_pos.get('x', 0):.0f}, {l_pos.get('y', 0):.0f}). My energy is {l_energy:.0f}%; tracking {', '.join(l_entities[:2]) or 'open terrain'}.",
+        "accepted_axiom": bool(offered_axiom),
+        "counter_axiom": counter,
+        "energy_offer": 0.0,
+        "recommended_joint_action": "COOPERATIVE_FORAGING",
+        "source": "fallback",
+    }
+
 
 

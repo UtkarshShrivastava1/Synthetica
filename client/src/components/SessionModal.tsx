@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { X, Sparkles, Play, Plus, Trash2, ShieldAlert, EyeOff, Zap, BookOpen, Upload } from 'lucide-react';
-import { IAgentConfig, IEpistemicRules, IShockConfig } from '../types';
+import { IAgentConfig, IEpistemicRules, IShockConfig, EpistemicTopology } from '../types';
 
 interface SessionModalProps {
   isOpen: boolean;
@@ -15,6 +15,8 @@ interface SessionModalProps {
     };
     epistemicRules?: IEpistemicRules;
     shockConfig?: IShockConfig;
+    promptMode?: 'minimal' | 'guided';
+    topology?: EpistemicTopology;
     worldLoreMode?: 'shared' | 'asymmetric';
     sharedWorldLore?: string;
   }) => void;
@@ -177,6 +179,10 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [shockEnabled, setShockEnabled] = useState(false);
   const [shockEveryNTurns, setShockEveryNTurns] = useState(4);
   const [shockPrompt, setShockPrompt] = useState('');
+  const [promptMode, setPromptMode] = useState<'minimal' | 'guided'>('guided');
+  const [topology, setTopology] = useState<EpistemicTopology>('all_to_all');
+  const [channelNoiseRate, setChannelNoiseRate] = useState<number>(0);
+  const [messageDelayTurns, setMessageDelayTurns] = useState<number>(0);
 
   const [worldLoreMode, setWorldLoreMode] = useState<'shared' | 'asymmetric'>('shared');
   const [sharedWorldLore, setSharedWorldLore] = useState('');
@@ -273,6 +279,8 @@ export const SessionModal: React.FC<SessionModalProps> = ({
         strictFalsification,
         disableMemoryRecall,
         maxWords: maxWords ? Number(maxWords) : undefined,
+        channelNoiseRate: Number(channelNoiseRate) || 0,
+        messageDelayTurns: Number(messageDelayTurns) || 0,
       },
       shockConfig: {
         enabled: shockEnabled,
@@ -283,6 +291,8 @@ export const SessionModal: React.FC<SessionModalProps> = ({
           .filter(Boolean),
         shocksDelivered: 0,
       },
+      promptMode,
+      topology,
       worldLoreMode,
       sharedWorldLore: worldLoreMode === 'shared' ? sharedWorldLore : '',
     });
@@ -643,6 +653,15 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 />
                 Amnesia Mode (Disable Vector Memory)
               </label>
+              <label className="flex items-center gap-2 text-xs text-purple-300/90 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={promptMode === 'minimal'}
+                  onChange={(e) => setPromptMode(e.target.checked ? 'minimal' : 'guided')}
+                  className="rounded border-slate-700 bg-slate-900 text-purple-500"
+                />
+                Strict Minimal Prompt (Uncoached)
+              </label>
               <div className="flex items-center gap-2 pt-1">
                 <span className="text-[11px] text-slate-400">Word Cap:</span>
                 <input
@@ -654,6 +673,45 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   placeholder="Unlimited"
                   className="w-24 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-white"
                 />
+              </div>
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-0.5">Topology</label>
+                  <select
+                    value={topology}
+                    onChange={(e) => setTopology(e.target.value as EpistemicTopology)}
+                    className="w-full px-1.5 py-1 rounded bg-slate-900 border border-slate-700 text-[10px] text-slate-200"
+                  >
+                    <option value="all_to_all">All-to-All</option>
+                    <option value="ring">Ring</option>
+                    <option value="star">Star</option>
+                    <option value="bottleneck">Bottleneck</option>
+                    <option value="pairwise_random">Pairwise</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-0.5">Noise (0-0.4)</label>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min={0}
+                    max={0.4}
+                    value={channelNoiseRate}
+                    onChange={(e) => setChannelNoiseRate(Number(e.target.value))}
+                    className="w-full px-1.5 py-1 rounded bg-slate-900 border border-slate-700 text-[10px] text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-0.5">Delay (turns)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={3}
+                    value={messageDelayTurns}
+                    onChange={(e) => setMessageDelayTurns(Number(e.target.value))}
+                    className="w-full px-1.5 py-1 rounded bg-slate-900 border border-slate-700 text-[10px] text-white"
+                  />
+                </div>
               </div>
             </div>
 

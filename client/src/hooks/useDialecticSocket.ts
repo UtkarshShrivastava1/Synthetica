@@ -111,9 +111,6 @@ export function useDialecticSocket(activeSessionId: string | null) {
     });
 
     return () => {
-      if (activeSessionId) {
-        socket.emit('session:leave', { sessionId: activeSessionId });
-      }
       socket.disconnect();
     };
   }, []);

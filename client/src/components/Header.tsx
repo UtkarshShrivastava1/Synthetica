@@ -4,8 +4,8 @@ import { ISession } from '../types';
 interface HeaderProps {
   session: ISession | null;
   isConnected: boolean;
-  activeTab: 'arena' | 'knowledge' | 'spatial';
-  onTabChange: (tab: 'arena' | 'knowledge' | 'spatial') => void;
+  activeTab: 'arena' | 'knowledge' | 'spatial' | 'world_v2';
+  onTabChange: (tab: 'arena' | 'knowledge' | 'spatial' | 'world_v2') => void;
   onOpenNewModal: () => void;
   onOpenHistoryModal: () => void;
   onOpenExportModal: () => void;
@@ -132,6 +132,21 @@ export const Header: React.FC<HeaderProps> = ({
           <span>2D Spatial Arena</span>
           <span className="px-1.5 py-0.2 rounded text-[9px] bg-cyan-400/20 text-cyan-300 font-bold border border-cyan-400/30">
             NEW
+          </span>
+        </button>
+
+        <button
+          onClick={() => onTabChange('world_v2')}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            activeTab === 'world_v2'
+              ? 'bg-gradient-to-r from-emerald-600 to-cyan-600 text-white shadow-sm'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+          <span>World v2</span>
+          <span className="px-1.5 py-0.2 rounded text-[9px] bg-emerald-400/20 text-emerald-300 font-bold border border-emerald-400/30">
+            LAB
           </span>
         </button>
 

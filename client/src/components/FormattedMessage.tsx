@@ -13,9 +13,8 @@ export const FormattedMessage: React.FC<FormattedMessageProps> = ({ content, cla
   const renderedContent = useMemo(() => {
     if (!content) return null;
 
-    // Pattern to match $$block math$$ or $inline math$
-    // We avoid matching escaped dollar signs \$
-    const regex = /(\$\$[\s\S]*?\$\$|\$(?!\$)[\s\S]*?\$)/g;
+    // Pattern to match $$block math$$ or $inline math$, avoiding escaped dollar signs \$
+    const regex = /(\$\$[\s\S]*?\$\$|(?<!\\)\$(?!\$)(?:\\\$|[\s\S])*?(?<!\\)\$)/g;
     const parts = content.split(regex);
 
     return parts.map((part, index) => {
@@ -26,6 +25,7 @@ export const FormattedMessage: React.FC<FormattedMessageProps> = ({ content, cla
           const html = katex.renderToString(math, {
             displayMode: true,
             throwOnError: false,
+            trust: false,
           });
           return (
             <span
@@ -44,6 +44,7 @@ export const FormattedMessage: React.FC<FormattedMessageProps> = ({ content, cla
           const html = katex.renderToString(math, {
             displayMode: false,
             throwOnError: false,
+            trust: false,
           });
           return (
             <span
@@ -57,8 +58,9 @@ export const FormattedMessage: React.FC<FormattedMessageProps> = ({ content, cla
         }
       }
 
-      // Plain text with support for bold, italic, and inline code
-      return renderFormattedText(part, index);
+      // Plain text: unescape \$ to $ and support bold, italic, and inline code
+      const plainPart = part.replace(/\\\$/g, '$');
+      return renderFormattedText(plainPart, index);
     });
   }, [content]);
 

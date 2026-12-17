@@ -38,6 +38,8 @@ export const MetricsDock: React.FC<MetricsDockProps> = ({
     score: Number((r.convergenceScore * 100).toFixed(1)),
     novelty: Number(((r.noveltyScore ?? 0.72) * 100).toFixed(1)),
     rigor: Number(((r.rigorScore ?? 0.75) * 100).toFixed(1)),
+    alignment: Number(((r.semanticAlignment ?? 0.5) * 100).toFixed(1)),
+    drift: Number(((r.stanceDrift ?? 0.2) * 100).toFixed(1)),
     rawScore: r.convergenceScore,
     agent: resolveAgentName(r.agentId),
     stance: r.deltaStance,
@@ -144,6 +146,10 @@ export const MetricsDock: React.FC<MetricsDockProps> = ({
                         <div className="flex items-center gap-3 text-[11px] font-mono">
                           <span className="text-cyan-400">Novelty: {data.novelty}%</span>
                           <span className="text-emerald-400">Rigor: {data.rigor}%</span>
+                        </div>
+                        <div className="flex items-center gap-3 text-[10px] font-mono text-slate-400">
+                          <span>VecAlign: {data.alignment}%</span>
+                          <span>Drift: {data.drift}%</span>
                         </div>
                         <div className="text-[11px] text-slate-300 italic max-w-xs line-clamp-2">
                           "{data.stance}"

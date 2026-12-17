@@ -6,11 +6,42 @@ from dotenv import load_dotenv
 
 load_dotenv(override=True)
 
+from .config import GEMINI_API_KEY, DELIBERATION_MODEL, REFLECTION_MODEL, EMBEDDING_MODEL
 from .schemas.embedding import EmbedRequest, EmbedResponse
 from .schemas.deliberation import DeliberateRequest, DeliberateResponse
 from .schemas.reflection import ReflectRequest, ReflectResponse
-from .schemas.spatial import SpatialReflectRequest, SpatialReflectResponse, SpatialInteractRequest, SpatialInteractResponse
-from .services.gemini_service import generate_embedding, deliberate, reflect, spatial_reflect, spatial_interact
+from .schemas.spatial import (
+    SpatialReflectRequest,
+    SpatialReflectResponse,
+    SpatialInteractRequest,
+    SpatialInteractResponse,
+    SpatialUtterRequest,
+    SpatialUtterResponse,
+    SpatialRespondRequest,
+    SpatialRespondResponse,
+)
+from .schemas.cognition import (
+    CognitionReflectRequest,
+    CognitionReflectResponse,
+    CognitionUtterRequest,
+    CognitionUtterResponse,
+    CognitionRespondRequest,
+    CognitionRespondResponse,
+)
+from .services.gemini_service import (
+    generate_embedding,
+    deliberate,
+    reflect,
+    spatial_reflect,
+    spatial_interact,
+    spatial_utter,
+    spatial_respond,
+)
+from .services.cognition_service import (
+    cognition_reflect,
+    cognition_utter,
+    cognition_respond,
+)
 
 app = FastAPI(
     title="Synthetica AI Inference Microservice",
@@ -18,10 +49,19 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Enable CORS for local development and gateway connectivity
+# Enable CORS for local development and gateway connectivity (explicit origins)
+cors_origins = [
+    o.strip()
+    for o in os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5000,http://127.0.0.1:5000",
+    ).split(",")
+    if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -31,14 +71,14 @@ app.add_middleware(
 @app.get("/")
 @app.get("/api/health")
 async def health_check():
-    gemini_key_configured = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    gemini_key_configured = bool(GEMINI_API_KEY)
     return {
         "status": "healthy",
         "service": "Synthetica AI Inference Microservice",
         "gemini_api_configured": gemini_key_configured,
-        "deliberation_model": os.getenv("GEMINI_DELIBERATION_MODEL", "gemini-3.1-flash-lite-preview"),
-        "reflection_model": os.getenv("GEMINI_REFLECTION_MODEL", "gemini-3.1-flash-lite-preview"),
-        "embedding_model": os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"),
+        "deliberation_model": DELIBERATION_MODEL,
+        "reflection_model": REFLECTION_MODEL,
+        "embedding_model": EMBEDDING_MODEL,
     }
 
 
@@ -67,6 +107,7 @@ async def api_deliberate(request: DeliberateRequest):
             active_axioms=request.active_axioms,
             model_name=request.model_name,
             temperature=request.temperature,
+            prompt_mode=request.prompt_mode,
         )
         return DeliberateResponse(
             response=result["response"],
@@ -122,6 +163,116 @@ async def api_spatial_interact(request: SpatialInteractRequest):
         return SpatialInteractResponse(**data)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Spatial interaction failed: {str(e)}")
+
+
+@app.post("/api/spatial-utter", response_model=SpatialUtterResponse)
+async def api_spatial_utter(request: SpatialUtterRequest):
+    try:
+        data = await spatial_utter(
+            speaker=request.speaker.model_dump(),
+            distance=request.distance,
+            shared_entities=request.shared_entities,
+            recent_dialogue=request.recent_dialogue,
+        )
+        return SpatialUtterResponse(**data)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Spatial utter failed: {str(e)}")
+
+
+@app.post("/api/spatial-respond", response_model=SpatialRespondResponse)
+async def api_spatial_respond(request: SpatialRespondRequest):
+    try:
+        data = await spatial_respond(
+            listener=request.listener.model_dump(),
+            speaker_name=request.speaker_name,
+            incoming_message=request.incoming_message,
+            offered_axiom=request.offered_axiom,
+            distance=request.distance,
+            shared_entities=request.shared_entities,
+        )
+        return SpatialRespondResponse(**data)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Spatial respond failed: {str(e)}")
+
+
+@app.post("/api/spatial-signal")
+async def api_spatial_signal(payload: dict):
+    """Low-Bandwidth Signaling Mode (B8): map entity type/state to 1-4 discrete tokens from [A0..F5]."""
+    alphabet = ["A0", "B1", "C2", "D3", "E4", "F5"]
+    entity_type = str(payload.get("entity_type", "unknown")).lower()
+    energy = float(payload.get("energy", 80))
+    tokens = []
+    if "nutrient" in entity_type:
+        tokens.append(alphabet[0])
+    elif "anomaly" in entity_type:
+        tokens.append(alphabet[1])
+    elif "beacon" in entity_type:
+        tokens.append(alphabet[2])
+    else:
+        tokens.append(alphabet[3])
+    tokens.append(alphabet[4] if energy < 40 else alphabet[5])
+    return {"tokens": tokens[:4], "alphabet": alphabet}
+
+
+@app.post("/api/cognition/reflect", response_model=CognitionReflectResponse)
+async def api_cognition_reflect(request: CognitionReflectRequest):
+    try:
+        data = await cognition_reflect(
+            organism=request.organism.model_dump(),
+            perceived_entities=[e.model_dump() for e in request.perceived_entities],
+            recalled_beliefs=[b.model_dump() for b in request.recalled_beliefs],
+            last_prediction_error=request.last_prediction_error.model_dump() if request.last_prediction_error else None,
+            prompt_mode=request.prompt_mode,
+            max_words=request.max_words,
+        )
+        return CognitionReflectResponse(**data)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Cognition reflect failed: {str(e)}")
+
+
+@app.post("/api/cognition/utter", response_model=CognitionUtterResponse)
+async def api_cognition_utter(request: CognitionUtterRequest):
+    try:
+        data = await cognition_utter(
+            speaker=request.speaker.model_dump(),
+            listener_id=request.listener_id,
+            listener_name=request.listener_name,
+            distance=request.distance,
+            trust_to_listener=request.trust_to_listener,
+            perceived_entities=[e.model_dump() for e in request.perceived_entities],
+            recalled_beliefs=[b.model_dump() for b in request.recalled_beliefs],
+            prompt_mode=request.prompt_mode,
+            signaling_mode=request.signaling_mode,
+            symbolic_alphabet=request.symbolic_alphabet,
+            max_words=request.max_words,
+        )
+        return CognitionUtterResponse(**data)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Cognition utter failed: {str(e)}")
+
+
+@app.post("/api/cognition/respond", response_model=CognitionRespondResponse)
+async def api_cognition_respond(request: CognitionRespondRequest):
+    try:
+        data = await cognition_respond(
+            listener=request.listener.model_dump(),
+            speaker_id=request.speaker_id,
+            speaker_name=request.speaker_name,
+            incoming_message=request.incoming_message,
+            offered_belief_text=request.offered_belief_text,
+            energy_offer=request.energy_offer,
+            distance=request.distance,
+            trust_to_speaker=request.trust_to_speaker,
+            perceived_entities=[e.model_dump() for e in request.perceived_entities],
+            recalled_beliefs=[b.model_dump() for b in request.recalled_beliefs],
+            prompt_mode=request.prompt_mode,
+            signaling_mode=request.signaling_mode,
+            symbolic_alphabet=request.symbolic_alphabet,
+            max_words=request.max_words,
+        )
+        return CognitionRespondResponse(**data)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Cognition respond failed: {str(e)}")
 
 
 if __name__ == "__main__":
