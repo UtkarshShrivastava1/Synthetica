@@ -29,8 +29,9 @@ export const AgentKnowledgeView: React.FC<AgentKnowledgeViewProps> = ({
   turns,
   reflections,
 }) => {
-  const [selectedAgent, setSelectedAgent] = useState<'agent_a' | 'agent_b'>('agent_a');
+  const [selectedAgent, setSelectedAgent] = useState<string>('agent_a');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [localStatusOverrides, setLocalStatusOverrides] = useState<Record<number, 'active' | 'challenged' | 'deprecated'>>({});
 
   if (!session) {
     return (
@@ -41,12 +42,42 @@ export const AgentKnowledgeView: React.FC<AgentKnowledgeViewProps> = ({
     );
   }
 
-  const isAgentA = selectedAgent === 'agent_a';
-  const activeAgentConfig = isAgentA ? session.agentConfig.agentA : session.agentConfig.agentB;
+  const councilList = [
+    { id: 'agent_a', ...session.agentConfig.agentA },
+    { id: 'agent_b', ...session.agentConfig.agentB },
+    ...(session.agentConfig.extraAgents || []).map((a, idx) => ({
+      id: a.id || `agent_${String.fromCharCode(99 + idx)}`,
+      ...a,
+    })),
+  ];
+
+  const activeAgentConfig = councilList.find((a) => a.id === selectedAgent) || session.agentConfig.agentA;
   const isGenesis = session.topic.toLowerCase().includes('genesis') || session.topic.toLowerCase().includes('tabula');
 
-  // Filter reflections by this agent
-  const agentReflections = reflections.filter((r) => r.agentId === selectedAgent);
+  const handleAxiomStatusChange = async (turnIndex: number, axiomStatus: 'active' | 'challenged' | 'deprecated') => {
+    setLocalStatusOverrides((prev) => ({ ...prev, [turnIndex]: axiomStatus }));
+    try {
+      await fetch(`/api/sessions/${session._id}/axioms/${turnIndex}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          axiomStatus,
+          challengedBy: 'researcher',
+          challengeReason:
+            axiomStatus === 'deprecated'
+              ? 'Deprecated by researcher during axiom review.'
+              : axiomStatus === 'challenged'
+                ? 'Flagged for empirical re-evaluation.'
+                : '',
+        }),
+      });
+    } catch (err) {
+      console.error('Failed to update axiom status:', err);
+    }
+  };
+
+  // Filter reflections by this agent (excluding seeded world lore chunks from turn axiom list)
+  const agentReflections = reflections.filter((r) => r.agentId === selectedAgent && !r.isLoreMemory && r.turnIndex >= 0);
   const agentTurns = turns.filter((t) => t.sender === selectedAgent);
   const oracleTurns = turns.filter((t) => t.sender === 'oracle');
 
@@ -95,36 +126,21 @@ export const AgentKnowledgeView: React.FC<AgentKnowledgeViewProps> = ({
         </div>
 
         {/* Agent Toggle Pills */}
-        <div className="flex items-center gap-2 bg-slate-950 p-1 rounded-xl border border-slate-800">
-          <button
-            onClick={() => setSelectedAgent('agent_a')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
-              selectedAgent === 'agent_a'
-                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Bot className="w-3.5 h-3.5" />
-            <span>{session.agentConfig.agentA.name}</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/30 font-mono uppercase">
-              {isGenesis ? 'Inquiry' : 'Agent A'}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setSelectedAgent('agent_b')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
-              selectedAgent === 'agent_b'
-                ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Bot className="w-3.5 h-3.5" />
-            <span>{session.agentConfig.agentB.name}</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/30 font-mono uppercase">
-              {isGenesis ? 'Ontology' : 'Agent B'}
-            </span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2 bg-slate-950 p-1 rounded-xl border border-slate-800">
+          {councilList.map((ag) => (
+            <button
+              key={ag.id}
+              onClick={() => setSelectedAgent(ag.id)}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${
+                selectedAgent === ag.id
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span>{ag.name}</span>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -246,40 +262,93 @@ export const AgentKnowledgeView: React.FC<AgentKnowledgeViewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {filteredAxioms.map((ref, idx) => (
-              <div
-                key={`axiom-${idx}`}
-                className="p-4 rounded-xl bg-slate-900/50 border border-slate-800/80 hover:border-indigo-500/40 transition-all flex flex-col justify-between gap-3 group"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-bold">
-                      Axiom #{ref.turnIndex + 1}
-                    </span>
-                    <span className="text-[10px] font-mono text-emerald-400 font-semibold">
-                      {(ref.convergenceScore * 100).toFixed(0)}% Resonance
-                    </span>
+            {filteredAxioms.map((ref, idx) => {
+              const status = localStatusOverrides[ref.turnIndex] || ref.axiomStatus || 'active';
+              return (
+                <div
+                  key={`axiom-${idx}`}
+                  className={`p-4 rounded-xl border transition-all flex flex-col justify-between gap-3 group ${
+                    status === 'deprecated'
+                      ? 'bg-rose-950/15 border-rose-500/30 opacity-75'
+                      : status === 'challenged'
+                        ? 'bg-amber-950/15 border-amber-500/40'
+                        : 'bg-slate-900/50 border-slate-800/80 hover:border-indigo-500/40'
+                  }`}
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-bold">
+                          Axiom #{ref.turnIndex + 1}
+                        </span>
+                        <span
+                          className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded border ${
+                            status === 'deprecated'
+                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                              : status === 'challenged'
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          }`}
+                        >
+                          {status}
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-mono text-emerald-400 font-semibold">
+                        {(ref.convergenceScore * 100).toFixed(0)}% Resonance
+                      </span>
+                    </div>
+
+                    <h4 className={`text-xs font-bold transition-colors ${status === 'deprecated' ? 'line-through text-slate-400' : 'text-white group-hover:text-indigo-200'}`}>
+                      <FormattedMessage content={ref.insight} />
+                    </h4>
+
+                    <div className="text-[11px] text-slate-400 leading-relaxed border-l-2 border-slate-700 pl-2">
+                      <strong className="text-slate-300">Stance Shift: </strong>
+                      <FormattedMessage content={ref.deltaStance} className="inline" />
+                    </div>
+
+                    {ref.challengeReason && status !== 'active' && (
+                      <div className="text-[10px] text-amber-300/90 bg-amber-950/30 border border-amber-500/20 rounded-lg px-2 py-1">
+                        Contested ({ref.challengedBy || 'peer'}): {ref.challengeReason}
+                      </div>
+                    )}
                   </div>
 
-                  <h4 className="text-xs font-bold text-white group-hover:text-indigo-200 transition-colors">
-                    <FormattedMessage content={ref.insight} />
-                  </h4>
-
-                  <div className="text-[11px] text-slate-400 leading-relaxed border-l-2 border-slate-700 pl-2">
-                    <strong className="text-slate-300">Stance Shift: </strong>
-                    <FormattedMessage content={ref.deltaStance} className="inline" />
+                  <div className="flex items-center justify-between text-[10px] text-slate-500 pt-2 border-t border-slate-800/60 font-mono">
+                    <div className="flex items-center gap-1.5">
+                      {status !== 'challenged' && (
+                        <button
+                          onClick={() => handleAxiomStatusChange(ref.turnIndex, 'challenged')}
+                          className="px-1.5 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/25 text-amber-300 border border-amber-500/20"
+                        >
+                          Challenge
+                        </button>
+                      )}
+                      {status !== 'deprecated' && (
+                        <button
+                          onClick={() => handleAxiomStatusChange(ref.turnIndex, 'deprecated')}
+                          className="px-1.5 py-0.5 rounded bg-rose-500/10 hover:bg-rose-500/25 text-rose-300 border border-rose-500/20"
+                        >
+                          Deprecate
+                        </button>
+                      )}
+                      {status !== 'active' && (
+                        <button
+                          onClick={() => handleAxiomStatusChange(ref.turnIndex, 'active')}
+                          className="px-1.5 py-0.5 rounded bg-emerald-500/10 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/20"
+                        >
+                          Restore
+                        </button>
+                      )}
+                    </div>
+                    <span className="flex items-center gap-1">
+                      <Clock className="w-2.5 h-2.5" />
+                      {new Date(ref.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </span>
                   </div>
                 </div>
-
-                <div className="flex items-center justify-between text-[10px] text-slate-500 pt-2 border-t border-slate-800/60 font-mono">
-                  <span>Logged in Atlas Vector Store</span>
-                  <span className="flex items-center gap-1">
-                    <Clock className="w-2.5 h-2.5" />
-                    {new Date(ref.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                  </span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

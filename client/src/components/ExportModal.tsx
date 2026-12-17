@@ -21,6 +21,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   if (!isOpen || !session) return null;
 
+  const resolveSpeakerName = (sender: string) => {
+    if (sender === 'oracle') return '⚡ External Oracle / World Shock';
+    if (sender === 'agent_a') return session.agentConfig.agentA.name;
+    if (sender === 'agent_b') return session.agentConfig.agentB.name;
+    const extra = session.agentConfig.extraAgents?.find(
+      (a, idx) => (a.id || `agent_${String.fromCharCode(99 + idx)}`) === sender
+    );
+    return extra?.name || sender;
+  };
+
   const generateMarkdownReport = () => {
     let md = `# Synthetica Emergence Report: ${session.topic}\n\n`;
     md += `> **Status:** \`${session.status}\` | **Turns Recorded:** ${turns.length} / ${session.maxTurns}\n`;
@@ -29,12 +39,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
     md += `## 1. Agent Identities & Core Worldviews\n\n`;
     md += `- **${session.agentConfig.agentA.name}**: ${session.agentConfig.agentA.corePremise}\n`;
-    md += `- **${session.agentConfig.agentB.name}**: ${session.agentConfig.agentB.corePremise}\n\n`;
+    md += `- **${session.agentConfig.agentB.name}**: ${session.agentConfig.agentB.corePremise}\n`;
+    (session.agentConfig.extraAgents || []).forEach((ag) => {
+      md += `- **${ag.name}**: ${ag.corePremise}\n`;
+    });
+    md += `\n`;
 
     md += `---\n\n## 2. Complete Discourse Transcript\n\n`;
     turns.forEach((t) => {
-      const isAgentA = t.sender === 'agent_a';
-      const name = isAgentA ? session.agentConfig.agentA.name : session.agentConfig.agentB.name;
+      const name = resolveSpeakerName(t.sender);
       md += `### [Turn #${t.turnIndex + 1}] ${name}\n\n`;
       md += `> ${t.message.replace(/\n/g, '\n> ')}\n\n`;
 

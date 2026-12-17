@@ -84,6 +84,21 @@ export function useDialecticSocket(activeSessionId: string | null) {
       setThinkingState(null);
     });
 
+    socket.on('axiom:updated', (data: { turnIndex: number; axiomStatus: 'active' | 'challenged' | 'deprecated'; challengedBy?: string; challengeReason?: string }) => {
+      setReflections((prev) =>
+        prev.map((r) =>
+          r.turnIndex === data.turnIndex
+            ? {
+                ...r,
+                axiomStatus: data.axiomStatus,
+                challengedBy: data.challengedBy,
+                challengeReason: data.challengeReason,
+              }
+            : r
+        )
+      );
+    });
+
     socket.on('session:ended', (data: { sessionId: string; reason: string; finalTurn: number }) => {
       setTerminationReason(data.reason);
       setThinkingState(null);

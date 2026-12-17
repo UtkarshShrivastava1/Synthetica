@@ -245,11 +245,45 @@ export class DialecticOrchestrator {
       }
 
       const turnIndex = session.currentTurn;
-      // Even turn = Agent A speaks to Agent B; Odd turn = Agent B speaks to Agent A
-      const isAgentA = turnIndex % 2 === 0;
-      const speakerId = isAgentA ? 'agent_a' : 'agent_b';
-      const recipientId = isAgentA ? 'agent_b' : 'agent_a';
-      const speakerConfig = isAgentA ? session.agentConfig.agentA : session.agentConfig.agentB;
+
+      // Build multi-agent council roster (2, 3, 4+ agents)
+      const roster: Array<{ id: string; name: string; corePremise: string; privateBrief?: string; worldLore?: string; modelName?: string; temperature?: number }> = [
+        {
+          id: 'agent_a',
+          name: session.agentConfig.agentA.name,
+          corePremise: session.agentConfig.agentA.corePremise,
+          privateBrief: session.agentConfig.agentA.privateBrief,
+          worldLore: session.agentConfig.agentA.worldLore,
+          modelName: session.agentConfig.agentA.modelName,
+          temperature: session.agentConfig.agentA.temperature,
+        },
+        {
+          id: 'agent_b',
+          name: session.agentConfig.agentB.name,
+          corePremise: session.agentConfig.agentB.corePremise,
+          privateBrief: session.agentConfig.agentB.privateBrief,
+          worldLore: session.agentConfig.agentB.worldLore,
+          modelName: session.agentConfig.agentB.modelName,
+          temperature: session.agentConfig.agentB.temperature,
+        },
+        ...(session.agentConfig.extraAgents || []).map((ag, idx) => {
+          const combinedLore =
+            ag.worldLore?.trim() ||
+            [session.agentConfig.agentA.worldLore?.trim(), session.agentConfig.agentB.worldLore?.trim()]
+              .filter(Boolean)
+              .map((l, i) => `[Reality ${i === 0 ? 'A' : 'B'}]: ${l!.slice(0, 550)}`)
+              .join('\n');
+          return {
+            id: ag.id || `agent_${String.fromCharCode(99 + idx)}`,
+            name: ag.name,
+            corePremise: ag.corePremise,
+            privateBrief: ag.privateBrief,
+            worldLore: combinedLore,
+            modelName: ag.modelName,
+            temperature: ag.temperature,
+          };
+        }),
+      ];
 
       // 1. Fetch recent dialogue window (latest 6 turns, in chronological order)
       const recentTurnsDb = await RawTurn.find({ sessionId })
@@ -259,7 +293,82 @@ export class DialecticOrchestrator {
       recentTurnsDb.reverse(); // restore chronological order
 
       const lastTurn = recentTurnsDb.length > 0 ? recentTurnsDb[recentTurnsDb.length - 1] : null;
+
+      // Scheduled World Shock check (auto-inject perturbation every N turns)
+      const shockCfg = session.shockConfig;
+      if (
+        shockCfg?.enabled &&
+        turnIndex > 0 &&
+        turnIndex % Math.max(2, shockCfg.everyNTurns || 4) === 0 &&
+        lastTurn?.sender !== 'oracle'
+      ) {
+        const queue = (shockCfg.shockQueue || []).map((s) => s.trim()).filter(Boolean);
+        const delivered = shockCfg.shocksDelivered || 0;
+
+        let shockMsg: string | null = null;
+        if (queue.length > 0) {
+          // Finite pre-fed shock array: stop once all queued shocks have been delivered
+          if (delivered < queue.length) {
+            shockMsg = queue[delivered];
+            session.shockConfig = {
+              ...shockCfg,
+              shocksDelivered: delivered + 1,
+            };
+            await session.save();
+          }
+        } else if (shockCfg.shockPrompt?.trim()) {
+          shockMsg = shockCfg.shockPrompt.trim();
+        } else {
+          const defaultShocks = [
+            'FIELD SHOCK: A sudden resource & latency constraint cuts memory bandwidth by 50%. Which assumptions still hold?',
+            'FIELD SHOCK: An anomalous counter-example contradicts your highest-confidence shared axiom. Reconcile or deprecate it.',
+            'FIELD SHOCK: Boundary conditions have shifted—cooperative consensus now incurs a verification cost.',
+          ];
+          shockMsg =
+            defaultShocks[Math.floor(turnIndex / Math.max(2, shockCfg.everyNTurns || 4)) % defaultShocks.length];
+        }
+
+        if (shockMsg) {
+          // Release processing lock before injecting & returning so next turn schedules cleanly
+          this.isProcessingTurn.set(sessionId, false);
+          await this.injectIntervention(sessionId, `[AUTO-SHOCK] ${shockMsg}`, io);
+          return;
+        }
+      }
+
+      // Dynamic speaker selection: default round-robin, or route if last turn explicitly addressed a council member
+      let activeSpeaker = roster[turnIndex % roster.length];
+      if (roster.length > 2 && lastTurn && lastTurn.sender !== 'oracle') {
+        const msgLower = lastTurn.message.toLowerCase();
+        const addressed = roster.find(
+          (r) => r.id !== lastTurn.sender && msgLower.includes(r.name.toLowerCase().split(' ')[0])
+        );
+        if (addressed) {
+          activeSpeaker = addressed;
+        }
+      }
+
+      const speakerId = activeSpeaker.id;
+      const recipientId = roster.length > 2 ? 'both' : speakerId === 'agent_a' ? 'agent_b' : 'agent_a';
+      const speakerConfig = activeSpeaker;
       const counterpartLastMessage = lastTurn ? lastTurn.message : session.topic;
+
+      // Fetch active axioms for adversarial axiom referencing/challenging (excluding seeded lore)
+      const activeAxiomsDb = await AgentReflection.find({
+        sessionId,
+        agentId: { $ne: 'oracle' },
+        isLoreMemory: { $ne: true },
+      })
+        .sort({ turnIndex: -1 })
+        .limit(8)
+        .select('turnIndex agentId insight axiomStatus')
+        .lean();
+      const activeAxioms = activeAxiomsDb.reverse().map((a) => ({
+        turnIndex: a.turnIndex,
+        agentId: a.agentId,
+        insight: a.insight,
+        axiomStatus: a.axiomStatus || 'active',
+      }));
 
       // 2. Step 1: Context Vectorization
       io.to(sessionId).emit('turn:thinking', {
@@ -275,9 +384,9 @@ export class DialecticOrchestrator {
         console.error(`[Orchestrator] Error generating counterpart embedding: ${err.message}`);
       }
 
-      // 3. Step 2: Episodic Retrieval ($vectorSearch)
+      // 3. Step 2: Episodic Retrieval ($vectorSearch) — skipped in Amnesia Mode (memory ablation)
       let retrievedMemories: Array<{ reflectionId: string; insight: string; similarityScore: number }> = [];
-      if (counterpartEmbedding.length > 0) {
+      if (!session.epistemicRules?.disableMemoryRecall && counterpartEmbedding.length > 0) {
         retrievedMemories = await VectorStoreService.findSimilarReflections(
           sessionId,
           speakerId,
@@ -299,13 +408,29 @@ export class DialecticOrchestrator {
       }));
 
       const memoryInsights = retrievedMemories.map((m) => m.insight);
-      const generatedResponse = await AiWorkerClient.deliberate(
+      const loreContext = speakerConfig.worldLore?.trim()
+        ? `WORLD HISTORY & REALITY (Treat this lore and any recalled [WORLD HISTORY] memories as literal, unquestioned historical fact of your universe — never say "in the movie"):\n${speakerConfig.worldLore.trim().slice(0, 1200)}`
+        : (session.worldLoreChunksCount || 0) > 0
+          ? 'WORLD HISTORY DIRECTIVE: Treat any recalled [WORLD HISTORY] memories as literal, unquestioned historical fact of your universe.'
+          : '';
+      const combinedPrivateBrief = [loreContext, speakerConfig.privateBrief?.trim()].filter(Boolean).join('\n\n');
+
+      const deliberateResult = await AiWorkerClient.deliberate(
         speakerId,
         speakerConfig.corePremise,
         memoryInsights,
         recentTurnsPayload,
-        turnIndex
+        turnIndex,
+        {
+          privateBrief: combinedPrivateBrief || undefined,
+          epistemicRules: session.epistemicRules as Record<string, any> | undefined,
+          roster: roster.map((r) => ({ id: r.id, name: r.name })),
+          activeAxioms,
+          modelName: speakerConfig.modelName,
+          temperature: speakerConfig.temperature,
+        }
       );
+      const generatedResponse = deliberateResult.response;
 
       // Save raw turn to DB
       const newTurn = await RawTurn.create({
@@ -314,6 +439,8 @@ export class DialecticOrchestrator {
         sender: speakerId,
         recipient: recipientId,
         message: generatedResponse,
+        source: deliberateResult.source,
+        modelUsed: deliberateResult.modelUsed,
         retrievedMemories,
         timestamp: new Date(),
       });
@@ -326,6 +453,8 @@ export class DialecticOrchestrator {
         sender: speakerId,
         recipient: recipientId,
         message: generatedResponse,
+        source: deliberateResult.source,
+        modelUsed: deliberateResult.modelUsed,
         retrievedMemories,
         timestamp: newTurn.timestamp,
       });
@@ -341,7 +470,11 @@ export class DialecticOrchestrator {
         speakerId,
         speakerConfig.corePremise,
         counterpartLastMessage,
-        generatedResponse
+        generatedResponse,
+        {
+          epistemicRules: session.epistemicRules as Record<string, any> | undefined,
+          activeAxioms,
+        }
       );
 
       // 6. Step 5: Embed Reflection & Persist
@@ -359,6 +492,11 @@ export class DialecticOrchestrator {
         insight: reflectionData.insight,
         deltaStance: reflectionData.deltaStance,
         convergenceScore: reflectionData.convergenceScore,
+        noveltyScore: reflectionData.noveltyScore ?? 0.72,
+        rigorScore: reflectionData.rigorScore ?? 0.75,
+        ruleCompliance: reflectionData.ruleCompliance ?? true,
+        refereeCritique: reflectionData.refereeCritique ?? '',
+        axiomStatus: 'active',
         embedding: reflectionEmbedding,
         createdAt: new Date(),
       });
@@ -372,12 +510,45 @@ export class DialecticOrchestrator {
         insight: reflectionData.insight,
         deltaStance: reflectionData.deltaStance,
         convergenceScore: reflectionData.convergenceScore,
+        noveltyScore: newReflection.noveltyScore,
+        rigorScore: newReflection.rigorScore,
+        ruleCompliance: newReflection.ruleCompliance,
+        refereeCritique: newReflection.refereeCritique,
+        axiomStatus: newReflection.axiomStatus,
         createdAt: newReflection.createdAt,
       });
 
+      // Apply adversarial axiom challenge/deprecation if triggered by reflection
+      if (
+        reflectionData.axiomChallenge &&
+        (reflectionData.axiomChallenge.action === 'challenge' ||
+          reflectionData.axiomChallenge.action === 'deprecate')
+      ) {
+        const nextStatus =
+          reflectionData.axiomChallenge.action === 'deprecate' ? 'deprecated' : 'challenged';
+        const updatedAxiom = await AgentReflection.findOneAndUpdate(
+          { sessionId, turnIndex: reflectionData.axiomChallenge.targetTurnIndex },
+          {
+            axiomStatus: nextStatus,
+            challengedBy: speakerId,
+            challengeReason: reflectionData.axiomChallenge.reason,
+          },
+          { new: true }
+        );
+        if (updatedAxiom) {
+          io.to(sessionId).emit('axiom:updated', {
+            sessionId,
+            turnIndex: updatedAxiom.turnIndex,
+            axiomStatus: updatedAxiom.axiomStatus,
+            challengedBy: updatedAxiom.challengedBy,
+            challengeReason: updatedAxiom.challengeReason,
+          });
+        }
+      }
+
       // 7. Update Session Metrics & State
       const nextTurnIndex = turnIndex + 1;
-      const allReflections = await AgentReflection.find({ sessionId }).select('convergenceScore').lean();
+      const allReflections = await AgentReflection.find({ sessionId, isLoreMemory: { $ne: true } }).select('convergenceScore').lean();
       const avgScore =
         allReflections.reduce((acc, r) => acc + r.convergenceScore, 0) / (allReflections.length || 1);
 

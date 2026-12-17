@@ -55,14 +55,24 @@ async def api_embed(request: EmbedRequest):
 async def api_deliberate(request: DeliberateRequest):
     try:
         recent_turns_dict = [t.model_dump() for t in request.recent_turns]
-        response_text = await deliberate(
+        result = await deliberate(
             agent_id=request.agent_id,
             core_premise=request.core_premise,
             retrieved_memories=request.retrieved_memories,
             recent_turns=recent_turns_dict,
             turn_index=request.turn_index,
+            private_brief=request.private_brief,
+            epistemic_rules=request.epistemic_rules,
+            roster=request.roster,
+            active_axioms=request.active_axioms,
+            model_name=request.model_name,
+            temperature=request.temperature,
         )
-        return DeliberateResponse(response=response_text)
+        return DeliberateResponse(
+            response=result["response"],
+            source=result["source"],
+            modelUsed=result["model_used"],
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Deliberation synthesis failed: {str(e)}")
 
@@ -75,6 +85,8 @@ async def api_reflect(request: ReflectRequest):
             core_premise=request.core_premise,
             incoming_message=request.incoming_message,
             agent_response=request.agent_response,
+            epistemic_rules=request.epistemic_rules,
+            active_axioms=request.active_axioms,
         )
         return ReflectResponse(**reflection_data)
     except Exception as e:

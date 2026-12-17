@@ -11,14 +11,25 @@ const client = axios.create({
 });
 
 export interface IRecentTurnPayload {
-  sender: 'agent_a' | 'agent_b' | 'oracle';
+  sender: string;
   message: string;
+}
+
+export interface IAxiomChallengeResult {
+  targetTurnIndex: number;
+  action: 'challenge' | 'deprecate' | 'none';
+  reason: string;
 }
 
 export interface IReflectionResult {
   insight: string;
   deltaStance: string;
   convergenceScore: number;
+  noveltyScore?: number;
+  rigorScore?: number;
+  ruleCompliance?: boolean;
+  refereeCritique?: string;
+  axiomChallenge?: IAxiomChallengeResult | null;
 }
 
 export interface ISpatialReflectPayload {
@@ -98,21 +109,39 @@ export class AiWorkerClient {
    * Request deliberate response generation from gemini-pro / worker
    */
   static async deliberate(
-    agentId: 'agent_a' | 'agent_b',
+    agentId: string,
     corePremise: string,
     retrievedMemories: string[],
     recentTurns: IRecentTurnPayload[],
-    turnIndex?: number
-  ): Promise<string> {
+    turnIndex?: number,
+    options?: {
+      privateBrief?: string;
+      epistemicRules?: Record<string, any>;
+      roster?: Array<{ id: string; name: string }>;
+      activeAxioms?: Array<{ turnIndex: number; agentId: string; insight: string; axiomStatus?: string }>;
+      modelName?: string;
+      temperature?: number;
+    }
+  ): Promise<{ response: string; source: 'gemini' | 'fallback'; modelUsed: string }> {
     try {
-      const response = await client.post<{ response: string }>('/api/deliberate', {
+      const response = await client.post<{ response: string; source?: 'gemini' | 'fallback'; modelUsed?: string }>('/api/deliberate', {
         agent_id: agentId,
         core_premise: corePremise,
         retrieved_memories: retrievedMemories,
         recent_turns: recentTurns,
         turn_index: turnIndex,
+        private_brief: options?.privateBrief,
+        epistemic_rules: options?.epistemicRules,
+        roster: options?.roster,
+        active_axioms: options?.activeAxioms,
+        model_name: options?.modelName || undefined,
+        temperature: options?.temperature,
       });
-      return response.data.response;
+      return {
+        response: response.data.response,
+        source: response.data.source || 'gemini',
+        modelUsed: response.data.modelUsed || '',
+      };
     } catch (error: any) {
       console.error(`[AiWorkerClient] deliberate failed: ${error.message}`);
       throw new Error(`Failed to deliberate: ${error.response?.data?.detail || error.message}`);
@@ -123,10 +152,14 @@ export class AiWorkerClient {
    * Request metacognitive reflection from gemini-flash / worker
    */
   static async reflect(
-    agentId: 'agent_a' | 'agent_b',
+    agentId: string,
     corePremise: string,
     incomingMessage: string,
-    agentResponse: string
+    agentResponse: string,
+    options?: {
+      epistemicRules?: Record<string, any>;
+      activeAxioms?: Array<{ turnIndex: number; agentId: string; insight: string; axiomStatus?: string }>;
+    }
   ): Promise<IReflectionResult> {
     try {
       const response = await client.post<IReflectionResult>('/api/reflect', {
@@ -134,6 +167,8 @@ export class AiWorkerClient {
         core_premise: corePremise,
         incoming_message: incomingMessage,
         agent_response: agentResponse,
+        epistemic_rules: options?.epistemicRules,
+        active_axioms: options?.activeAxioms,
       });
       return response.data;
     } catch (error: any) {

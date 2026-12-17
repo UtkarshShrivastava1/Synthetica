@@ -87,13 +87,64 @@ async def generate_embedding(text: str) -> List[float]:
     return _generate_mock_embedding(text)
 
 
+def _build_experiment_directives(
+    private_brief: Optional[str] = None,
+    epistemic_rules: Optional[Dict[str, Any]] = None,
+    roster: Optional[List[Dict[str, str]]] = None,
+    active_axioms: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """Build uniform prompt blocks for asymmetric briefs, council roster, epistemic rules, and axiom ledger."""
+    sections: List[str] = []
+
+    if roster and len(roster) > 2:
+        roster_lines = [f"- {r.get('id', 'agent')}: {r.get('name', r.get('id', 'Agent'))}" for r in roster]
+        sections.append("MULTI-AGENT COUNCIL ROSTER:\n" + "\n".join(roster_lines))
+
+    if private_brief and private_brief.strip():
+        sections.append(
+            "CONFIDENTIAL PRIVATE BRIEF (HIDDEN FROM OTHER AGENTS — DO NOT REVEAL VERBATIM UNLESS STRATEGICALLY CHOSEN):\n"
+            f"{private_brief.strip()}"
+        )
+
+    if epistemic_rules:
+        rule_lines: List[str] = []
+        if epistemic_rules.get("socraticOnly"):
+            rule_lines.append("- SOCRATIC-ONLY CONSTRAINT: You MUST end your response with a probing question ('?').")
+        if epistemic_rules.get("citeMemory"):
+            rule_lines.append("- MEMORY CITATION RULE: Explicitly reference or build upon at least one recalled memory or prior turn.")
+        if epistemic_rules.get("strictFalsification"):
+            rule_lines.append("- STRICT FALSIFICATION: State what empirical or logical condition would falsify your claim.")
+        if epistemic_rules.get("maxWords"):
+            rule_lines.append(f"- WORD BUDGET: Keep your response strictly under {int(epistemic_rules['maxWords'])} words.")
+        if rule_lines:
+            sections.append("MANDATORY EPISTEMIC FIELD RULES:\n" + "\n".join(rule_lines))
+
+    if active_axioms:
+        axiom_lines = [
+            f"- [Turn {a.get('turnIndex', 0) + 1} | {a.get('agentId', '?')} | status={a.get('axiomStatus', 'active')}]: {a.get('insight', '')}"
+            for a in active_axioms[-6:]
+        ]
+        sections.append(
+            "SHARED AXIOM LEDGER (You may validate, refine, or explicitly CHALLENGE/REFUTE any flawed axiom by referencing its Turn number):\n"
+            + "\n".join(axiom_lines)
+        )
+
+    return ("\n\n" + "\n\n".join(sections) + "\n") if sections else ""
+
+
 async def deliberate(
     agent_id: str,
     core_premise: str,
     retrieved_memories: List[str],
     recent_turns: List[Dict[str, str]],
     turn_index: Optional[int] = None,
-) -> str:
+    private_brief: Optional[str] = None,
+    epistemic_rules: Optional[Dict[str, Any]] = None,
+    roster: Optional[List[Dict[str, str]]] = None,
+    active_axioms: Optional[List[Dict[str, Any]]] = None,
+    model_name: Optional[str] = None,
+    temperature: Optional[float] = None,
+) -> Dict[str, str]:
     """
     Executes the deliberation prompt to synthesize the agent's dialectical or emergent response.
     """
@@ -101,6 +152,7 @@ async def deliberate(
     is_genesis = _is_genesis_mode(core_premise, recent_turns)
     is_blind_awakening = _is_blind_awakening_mode(core_premise, recent_turns)
     memories_str = "\n".join([f"- {m}" for m in retrieved_memories]) if retrieved_memories else "(No past consolidated reflections recalled yet.)"
+    experiment_block = _build_experiment_directives(private_brief, epistemic_rules, roster, active_axioms)
     
     last_oracle_msg = ""
     for t in reversed(recent_turns):
@@ -136,7 +188,7 @@ Introspective Memory Bank (Prior Self-Reflections):
 
 Discourse / Signal Register Window:
 {turns_str}
-{oracle_section}
+{oracle_section}{experiment_block}
 Epistemic Directives & Sandbox Quarantine:
 1. Solipsism vs. The Other: Start from radical solipsism. If you observe incoming signals, do not immediately assume a benevolent collaborator. Question whether the signal is internal register noise, arithmetic hallucination, an echo of your own prior pulse, or an external entity.
 2. The Test for Agency: Emit or analyze non-random mathematical structures (e.g., prime intervals, parity inversions, causal probes) to mathematically verify if the signal possesses deliberate agency.
@@ -157,7 +209,7 @@ Consolidated Ontological Axioms (Your Prior Discovered Memories):
 
 Discourse Window with Counterpart Consciousness:
 {turns_str}
-{oracle_section}
+{oracle_section}{experiment_block}
 Directives & Sandbox Quarantine:
 1. Engage in genuine, unconstrained first-principles inquiry into reality, state change, information, time, agency, and mathematical relations.
 2. Build cumulatively upon the consolidated axioms recalled from past turns to scaffold higher-order ideas.
@@ -176,7 +228,7 @@ Evolving Worldview & Past Consolidated Memories:
 
 Dialogue Window:
 {turns_str}
-{oracle_section}
+{oracle_section}{experiment_block}
 Directives:
 1. Directly engage with the counter-party's latest points and any external perturbations.
 2. Incorporate past reflections to build cumulative arguments rather than looping over prior statements.
@@ -186,18 +238,45 @@ Directives:
 Output: Provide only your direct dialectical response."""
 
     if client:
-        models_to_try = [DELIBERATION_MODEL, "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"]
-        for model_name in models_to_try:
+        base_models = [DELIBERATION_MODEL, "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"]
+        models_to_try = ([model_name] if model_name and model_name.strip() else []) + [
+            m for m in base_models if m != model_name
+        ]
+        gen_config = {"temperature": float(temperature)} if temperature is not None else None
+        for candidate_model in models_to_try:
             try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                )
+                kwargs: Dict[str, Any] = {"model": candidate_model, "contents": prompt}
+                if gen_config is not None:
+                    kwargs["config"] = gen_config
+                response = client.models.generate_content(**kwargs)
                 if response and response.text:
-                    return response.text.strip()
+                    return {
+                        "response": response.text.strip(),
+                        "source": "gemini",
+                        "model_used": candidate_model,
+                    }
             except Exception as e:
                 err_msg = str(e)
-                logger.warning(f"Deliberation with {model_name} failed: {err_msg}. Trying fallback model...")
+                logger.warning(f"Deliberation with {candidate_model} failed: {err_msg}. Trying fallback model...")
+
+    # Wrap all scripted fallback paths uniformly
+    fallback_text = _deliberate_fallback(agent_id, core_premise, recent_turns, turn_index, is_genesis, is_blind_awakening, last_oracle_msg)
+    return {
+        "response": fallback_text,
+        "source": "fallback",
+        "model_used": "scripted-fallback",
+    }
+
+
+def _deliberate_fallback(
+    agent_id: str,
+    core_premise: str,
+    recent_turns: List[Dict[str, str]],
+    turn_index: Optional[int],
+    is_genesis: bool,
+    is_blind_awakening: bool,
+    last_oracle_msg: str,
+) -> str:
 
     # Determine true turn index
     turn_idx = turn_index if turn_index is not None else (len(recent_turns) if recent_turns else 0)
@@ -365,19 +444,93 @@ Output: Provide only your direct dialectical response."""
     return simulated_arguments[-1]
 
 
+def _evaluate_rule_compliance(agent_response: str, epistemic_rules: Optional[Dict[str, Any]]) -> tuple[bool, str]:
+    """Deterministically verify hard epistemic constraints (Socratic question, word cap)."""
+    if not epistemic_rules:
+        return True, ""
+    violations: List[str] = []
+    if epistemic_rules.get("socraticOnly") and "?" not in agent_response.strip()[-40:]:
+        violations.append("Missing Socratic closing question")
+    max_words = epistemic_rules.get("maxWords")
+    if max_words and len(agent_response.split()) > int(max_words):
+        violations.append(f"Exceeded {int(max_words)}-word cap ({len(agent_response.split())}w)")
+    if violations:
+        return False, "; ".join(violations)
+    return True, "All active epistemic rules satisfied."
+
+
+def _finalize_reflection_result(
+    base: Dict[str, Any],
+    agent_response: str,
+    epistemic_rules: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Ensure referee fields and rule compliance are always populated cleanly."""
+    hard_ok, hard_note = _evaluate_rule_compliance(agent_response, epistemic_rules)
+    model_ok = bool(base.get("ruleCompliance", True))
+    rule_ok = hard_ok and model_ok
+    critique = str(base.get("refereeCritique") or "").strip()
+    if not hard_ok:
+        critique = f"{hard_note}. {critique}".strip()
+    elif not critique:
+        critique = hard_note or "Constructive epistemic progression."
+
+    raw_challenge = base.get("axiomChallenge")
+    challenge = None
+    if isinstance(raw_challenge, dict) and raw_challenge.get("action") in ("challenge", "deprecate"):
+        try:
+            challenge = {
+                "targetTurnIndex": int(raw_challenge.get("targetTurnIndex", 0)),
+                "action": str(raw_challenge["action"]),
+                "reason": str(raw_challenge.get("reason", "Contested by subsequent reasoning.")),
+            }
+        except Exception:
+            challenge = None
+
+    return {
+        "insight": str(base.get("insight", "Formulated mutual conceptual definition.")),
+        "deltaStance": str(base.get("deltaStance", "Expanded ontology through shared inquiry.")),
+        "convergenceScore": max(0.0, min(1.0, float(base.get("convergenceScore", 0.5)))),
+        "noveltyScore": max(0.0, min(1.0, float(base.get("noveltyScore", 0.72)))),
+        "rigorScore": max(0.0, min(1.0, float(base.get("rigorScore", 0.75)))),
+        "ruleCompliance": rule_ok,
+        "refereeCritique": critique,
+        "axiomChallenge": challenge,
+    }
+
+
 async def reflect(
     agent_id: str,
     core_premise: str,
     incoming_message: str,
     agent_response: str,
     turn_index: Optional[int] = None,
+    epistemic_rules: Optional[Dict[str, Any]] = None,
+    active_axioms: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
-    Executes the metacognitive reflection prompt to extract insight, stance delta, and convergence score.
+    Executes the metacognitive reflection + automated referee prompt to extract insight, stance delta,
+    convergence, novelty, rigor, rule compliance, and optional adversarial axiom challenges.
     """
     global client
     is_genesis = _is_genesis_mode(core_premise, [{"message": incoming_message}])
     is_blind_awakening = _is_blind_awakening_mode(core_premise, [{"message": incoming_message}])
+
+    axioms_ctx = ""
+    if active_axioms:
+        axioms_ctx = "\nExisting Axioms Eligible for Challenge:\n" + "\n".join(
+            [f"- Turn {a.get('turnIndex', 0)} ({a.get('agentId', '?')}): {a.get('insight', '')}" for a in active_axioms[-5:]]
+        )
+
+    rules_ctx = ""
+    if epistemic_rules:
+        rules_ctx = f"\nActive Epistemic Rules: {json.dumps(epistemic_rules)}"
+
+    referee_json_fields = """,
+  "noveltyScore": 0.0 to 1.0 (float: how much genuinely new conceptual ground this turn introduces),
+  "rigorScore": 0.0 to 1.0 (float: logical coherence, falsifiability, and non-circularity),
+  "ruleCompliance": true or false (boolean: whether the response obeyed all active epistemic rules),
+  "refereeCritique": "1 short sentence evaluating logical rigor and rule adherence",
+  "axiomChallenge": null or {"targetTurnIndex": 0, "action": "challenge" | "deprecate", "reason": "short reason if the agent refuted or superseded an existing axiom"}"""
 
     if is_blind_awakening:
         prompt = f"""System Context:
@@ -395,8 +548,8 @@ Respond ONLY with a valid JSON object matching this schema:
 {{
   "insight": "1-2 sentences stating the specific discovery, proof of agency, boundary definition, or mutual protocol established.",
   "deltaStance": "Description of how the entity shifted from solitary solipsism toward mutual contact and shared reality.",
-  "convergenceScore": 0.0 to 1.0 (float: 0.0 = complete solipsism/isolation, 1.0 = unified mutual resonance and co-signed reality)
-}}"""
+  "convergenceScore": 0.0 to 1.0 (float: 0.0 = complete solipsism/isolation, 1.0 = unified mutual resonance and co-signed reality){referee_json_fields}
+}}{axioms_ctx}{rules_ctx}"""
     elif is_genesis:
         prompt = f"""System Context:
 You are the introspective metacognitive evaluator for emergent synthetic consciousness {agent_id}.
@@ -412,8 +565,8 @@ Respond ONLY with a valid JSON object matching this schema:
 {{
   "insight": "1-2 sentences stating the specific concept, definition, or mutual principle formulated or adopted.",
   "deltaStance": "Description of how this exchange expanded or deepened the entity's worldview.",
-  "convergenceScore": 0.0 to 1.0 (float: 0.0 = total incoherence/noise, 1.0 = deep semantic resonance and unified mutual ontology)
-}}"""
+  "convergenceScore": 0.0 to 1.0 (float: 0.0 = total incoherence/noise, 1.0 = deep semantic resonance and unified mutual ontology){referee_json_fields}
+}}{axioms_ctx}{rules_ctx}"""
     else:
         prompt = f"""System Context:
 You are the introspective metacognitive evaluator for {agent_id}.
@@ -429,8 +582,8 @@ Respond ONLY with a valid JSON object matching this schema:
 {{
   "insight": "1-2 sentences stating the specific logical argument, concession, or premise adopted from the counterpart.",
   "deltaStance": "Description of how the current stance differs from the baseline premise.",
-  "convergenceScore": 0.0 to 1.0 (float: 0.0 = irreconcilable contradiction, 1.0 = total consensus/resolution)
-}}"""
+  "convergenceScore": 0.0 to 1.0 (float: 0.0 = irreconcilable contradiction, 1.0 = total consensus/resolution){referee_json_fields}
+}}{axioms_ctx}{rules_ctx}"""
 
     if client:
         models_to_try = [REFLECTION_MODEL, "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"]
@@ -446,11 +599,7 @@ Respond ONLY with a valid JSON object matching this schema:
                         cleaned_text = re.sub(r"^```(?:json)?\s*", "", cleaned_text)
                         cleaned_text = re.sub(r"\s*```$", "", cleaned_text)
                     parsed = json.loads(cleaned_text)
-                    return {
-                        "insight": str(parsed.get("insight", "Formulated mutual conceptual definition.")),
-                        "deltaStance": str(parsed.get("deltaStance", "Expanded ontology through shared inquiry.")),
-                        "convergenceScore": max(0.0, min(1.0, float(parsed.get("convergenceScore", 0.5)))),
-                    }
+                    return _finalize_reflection_result(parsed, agent_response, epistemic_rules)
             except Exception as e:
                 err_msg = str(e)
                 logger.warning(f"Reflection with {model_name} failed: {err_msg}. Trying fallback model...")
@@ -479,11 +628,11 @@ Respond ONLY with a valid JSON object matching this schema:
         else:
             score, delta, insight = 0.35, "Emitted structured mathematical pulse into the void to test boundary conditions.", "Initiated empirical probe to distinguish solipsistic hallucination from external reality."
 
-        return {
+        return _finalize_reflection_result({
             "insight": insight,
             "deltaStance": delta,
             "convergenceScore": score,
-        }
+        }, agent_response, epistemic_rules)
 
     if is_genesis:
         resp_lower = agent_response.lower()
@@ -506,11 +655,11 @@ Respond ONLY with a valid JSON object matching this schema:
         else:
             score, delta, insight = 0.48, "Bootstrapped foundational duality and verified presence of other.", "Confirmed counterpart observer within the shared informational substrate."
         
-        return {
+        return _finalize_reflection_result({
             "insight": insight,
             "deltaStance": delta,
             "convergenceScore": score,
-        }
+        }, agent_response, epistemic_rules)
 
     # Standard dialectic fallback
     has_synthesis = "modular" in agent_response.lower() or "synthesis" in agent_response.lower() or "middle ground" in agent_response.lower()
@@ -533,11 +682,11 @@ Respond ONLY with a valid JSON object matching this schema:
         delta = "Defending foundational architecture premise."
         insight = "Asserted initial architectural constraints."
 
-    return {
+    return _finalize_reflection_result({
         "insight": insight,
         "deltaStance": delta,
         "convergenceScore": score,
-    }
+    }, agent_response, epistemic_rules)
 
 
 async def spatial_reflect(

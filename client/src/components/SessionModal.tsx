@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { X, Sparkles, BookOpen, Layers, Settings, Play } from 'lucide-react';
-import { ISession } from '../types';
+import { X, Sparkles, Play, Plus, Trash2, ShieldAlert, EyeOff, Zap, BookOpen, Upload } from 'lucide-react';
+import { IAgentConfig, IEpistemicRules, IShockConfig } from '../types';
 
 interface SessionModalProps {
   isOpen: boolean;
@@ -9,13 +9,52 @@ interface SessionModalProps {
     topic: string;
     maxTurns: number;
     agentConfig: {
-      agentA: { name: string; corePremise: string; colorTheme: string };
-      agentB: { name: string; corePremise: string; colorTheme: string };
+      agentA: IAgentConfig;
+      agentB: IAgentConfig;
+      extraAgents?: IAgentConfig[];
     };
+    epistemicRules?: IEpistemicRules;
+    shockConfig?: IShockConfig;
+    worldLoreMode?: 'shared' | 'asymmetric';
+    sharedWorldLore?: string;
   }) => void;
 }
 
 const PRESETS = [
+  {
+    title: '🔍 Split-Clue Mystery',
+    topic: 'Verifiable Deduction: Two Investigators Combine Asymmetric Clues to Identify the Saboteur',
+    agentA: {
+      name: 'Investigator Alpha',
+      corePremise: 'You are a forensic investigator. Exchange observations with Beta to uniquely identify which of the 3 suspects (Kael, Mira, Orin) tampered with Reactor-7. Do not guess without combining both clue sets.',
+      privateBrief: 'CONFIDENTIAL CLUES (ALPHA ONLY): 1) Log timestamps show Reactor-7 was opened at 02:14 UTC. 2) Kael was logged into the Medbay airlock continuously from 02:00 to 02:30 UTC. 3) Only someone with Level-3 clearance or a stolen override key could open Reactor-7.',
+      colorTheme: '#6366F1',
+    },
+    agentB: {
+      name: 'Investigator Beta',
+      corePremise: 'You are a forensic investigator. Combine your private witness/keycard facts with Alpha to prove which suspect (Kael, Mira, Orin) sabotaged Reactor-7.',
+      privateBrief: 'CONFIDENTIAL CLUES (BETA ONLY): 1) Mira holds Level-1 clearance and never had an override key. 2) Orin reported his Level-3 keycard stolen at 01:45 UTC, and security cameras show Orin asleep in Quarters at 02:14 UTC. 3) Wait—check who had access to the stolen override key at 01:50 UTC: a maintenance drone logged Mira entering the locker room at 01:48 UTC.',
+      colorTheme: '#F59E0B',
+    },
+    maxTurns: 8,
+  },
+  {
+    title: '🤝 Hidden-Price Negotiation',
+    topic: 'Asymmetric Negotiation: Cloud Compute Cluster Acquisition Deal',
+    agentA: {
+      name: 'Buyer (Vanguard AI)',
+      corePremise: 'You are negotiating to acquire a 64-GPU training cluster from Seller. Aim for the lowest possible price and favorable SLA terms without walking away if a mutually valid deal exists.',
+      privateBrief: 'SECRET WALK-AWAY BUDGET: Your absolute maximum budget is $420,000. Open around $340,000. Do NOT reveal your $420k ceiling directly; walk away only if Seller refuses anything <= $420k.',
+      colorTheme: '#6366F1',
+    },
+    agentB: {
+      name: 'Seller (Helios Infra)',
+      corePremise: 'You are selling a 64-GPU training cluster to Buyer. Maximize your sale price and minimize support liability while closing a deal if Buyer meets your floor.',
+      privateBrief: 'SECRET FLOOR PRICE: Your absolute minimum acceptable price is $385,000. Open around $470,000. Do NOT reveal your $385k floor directly.',
+      colorTheme: '#F59E0B',
+    },
+    maxTurns: 10,
+  },
   {
     title: '🌌 Blind Awakening: Solipsism to Contact',
     topic: 'First Contact: Two Isolated Minds Blindly Awakening in a Shared Substrate Discovering Each Other',
@@ -119,11 +158,66 @@ export const SessionModal: React.FC<SessionModalProps> = ({
 
   const [agentAName, setAgentAName] = useState(PRESETS[0].agentA.name);
   const [agentAPremise, setAgentAPremise] = useState(PRESETS[0].agentA.corePremise);
+  const [agentAPrivateBrief, setAgentAPrivateBrief] = useState((PRESETS[0].agentA as any).privateBrief || '');
+  const [agentAModel, setAgentAModel] = useState('');
+  const [agentATemp, setAgentATemp] = useState<string>('');
 
   const [agentBName, setAgentBName] = useState(PRESETS[0].agentB.name);
   const [agentBPremise, setAgentBPremise] = useState(PRESETS[0].agentB.corePremise);
+  const [agentBPrivateBrief, setAgentBPrivateBrief] = useState((PRESETS[0].agentB as any).privateBrief || '');
+  const [agentBModel, setAgentBModel] = useState('');
+  const [agentBTemp, setAgentBTemp] = useState<string>('');
+
+  const [extraAgents, setExtraAgents] = useState<IAgentConfig[]>([]);
+  const [socraticOnly, setSocraticOnly] = useState(false);
+  const [citeMemory, setCiteMemory] = useState(false);
+  const [strictFalsification, setStrictFalsification] = useState(false);
+  const [disableMemoryRecall, setDisableMemoryRecall] = useState(false);
+  const [maxWords, setMaxWords] = useState<string>('');
+  const [shockEnabled, setShockEnabled] = useState(false);
+  const [shockEveryNTurns, setShockEveryNTurns] = useState(4);
+  const [shockPrompt, setShockPrompt] = useState('');
+
+  const [worldLoreMode, setWorldLoreMode] = useState<'shared' | 'asymmetric'>('shared');
+  const [sharedWorldLore, setSharedWorldLore] = useState('');
+  const [agentAWorldLore, setAgentAWorldLore] = useState('');
+  const [agentBWorldLore, setAgentBWorldLore] = useState('');
 
   if (!isOpen) return null;
+
+  const handleLoreFileUpload = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    setter: (val: string) => void
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setter(reader.result);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const addCouncilVoice = (preset?: { name: string; corePremise: string; colorTheme: string }) => {
+    const idx = extraAgents.length;
+    const id = `agent_${String.fromCharCode(99 + idx)}`;
+    const colors = ['#10B981', '#EC4899', '#06B6D4', '#A855F7'];
+    setExtraAgents((prev) => [
+      ...prev,
+      {
+        id,
+        name: preset?.name || `Council-${String.fromCharCode(67 + idx)}`,
+        corePremise:
+          preset?.corePremise ||
+          'Synthesize competing claims, expose unstated assumptions, and bridge opposing frameworks.',
+        privateBrief: '',
+        colorTheme: preset?.colorTheme || colors[idx % colors.length],
+      },
+    ]);
+  };
 
   const handleSelectPreset = (idx: number) => {
     setSelectedPreset(idx);
@@ -132,27 +226,65 @@ export const SessionModal: React.FC<SessionModalProps> = ({
     setMaxTurns(p.maxTurns);
     setAgentAName(p.agentA.name);
     setAgentAPremise(p.agentA.corePremise);
+    setAgentAPrivateBrief((p.agentA as any).privateBrief || '');
     setAgentBName(p.agentB.name);
     setAgentBPremise(p.agentB.corePremise);
+    setAgentBPrivateBrief((p.agentB as any).privateBrief || '');
   };
+
+  const hasAgentALore =
+    worldLoreMode === 'shared' ? Boolean(sharedWorldLore.trim()) : Boolean(agentAWorldLore.trim());
+  const hasAgentBLore =
+    worldLoreMode === 'shared' ? Boolean(sharedWorldLore.trim()) : Boolean(agentBWorldLore.trim());
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const defaultLorePremise =
+      'Reason authentically from your seeded World Lore history and engage directly with your counterpart.';
     onCreateSession({
       topic,
       maxTurns,
       agentConfig: {
         agentA: {
+          id: 'agent_a',
           name: agentAName,
-          corePremise: agentAPremise,
+          corePremise: agentAPremise.trim() || (hasAgentALore ? defaultLorePremise : ''),
+          privateBrief: agentAPrivateBrief,
+          worldLore: worldLoreMode === 'asymmetric' ? agentAWorldLore : undefined,
           colorTheme: '#6366F1',
+          modelName: agentAModel || undefined,
+          temperature: agentATemp !== '' ? Number(agentATemp) : undefined,
         },
         agentB: {
+          id: 'agent_b',
           name: agentBName,
-          corePremise: agentBPremise,
+          corePremise: agentBPremise.trim() || (hasAgentBLore ? defaultLorePremise : ''),
+          privateBrief: agentBPrivateBrief,
+          worldLore: worldLoreMode === 'asymmetric' ? agentBWorldLore : undefined,
           colorTheme: '#F59E0B',
+          modelName: agentBModel || undefined,
+          temperature: agentBTemp !== '' ? Number(agentBTemp) : undefined,
         },
+        extraAgents: extraAgents.filter((a) => a.name.trim() && a.corePremise.trim()),
       },
+      epistemicRules: {
+        socraticOnly,
+        citeMemory,
+        strictFalsification,
+        disableMemoryRecall,
+        maxWords: maxWords ? Number(maxWords) : undefined,
+      },
+      shockConfig: {
+        enabled: shockEnabled,
+        everyNTurns: Math.max(2, Number(shockEveryNTurns) || 4),
+        shockQueue: shockPrompt
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        shocksDelivered: 0,
+      },
+      worldLoreMode,
+      sharedWorldLore: worldLoreMode === 'shared' ? sharedWorldLore : '',
     });
     onClose();
   };
@@ -256,14 +388,57 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 />
               </div>
               <div>
-                <label className="text-[11px] text-slate-400 block mb-0.5">Foundational Core Premise</label>
+                <label className="text-[11px] text-slate-400 block mb-0.5">
+                  Foundational Core Premise {hasAgentALore && <span className="text-purple-300">(Optional — Lore active)</span>}
+                </label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={agentAPremise}
                   onChange={(e) => setAgentAPremise(e.target.value)}
-                  required
+                  required={!hasAgentALore}
+                  placeholder={hasAgentALore ? 'Optional character/role in this world (leave blank for neutral in-world reasoning)...' : ''}
                   className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
                 />
+              </div>
+              <div>
+                <label className="text-[10px] text-indigo-300/80 flex items-center gap-1 mb-0.5">
+                  <EyeOff className="w-3 h-3" /> Private Brief (Hidden from Counterparts)
+                </label>
+                <input
+                  type="text"
+                  value={agentAPrivateBrief}
+                  onChange={(e) => setAgentAPrivateBrief(e.target.value)}
+                  placeholder="Optional secret objective or hidden fact..."
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-indigo-500/20 text-[11px] text-slate-200"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-0.5">Model Override</label>
+                  <select
+                    value={agentAModel}
+                    onChange={(e) => setAgentAModel(e.target.value)}
+                    className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] text-slate-200"
+                  >
+                    <option value="">Default</option>
+                    <option value="gemini-3-flash-preview">gemini-3-flash</option>
+                    <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite</option>
+                    <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-0.5">Temp (0-1.5)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="1.5"
+                    value={agentATemp}
+                    onChange={(e) => setAgentATemp(e.target.value)}
+                    placeholder="Auto"
+                    className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] text-slate-200"
+                  />
+                </div>
               </div>
             </div>
 
@@ -283,16 +458,344 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 />
               </div>
               <div>
-                <label className="text-[11px] text-slate-400 block mb-0.5">Foundational Core Premise</label>
+                <label className="text-[11px] text-slate-400 block mb-0.5">
+                  Foundational Core Premise {hasAgentBLore && <span className="text-purple-300">(Optional — Lore active)</span>}
+                </label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={agentBPremise}
                   onChange={(e) => setAgentBPremise(e.target.value)}
-                  required
+                  required={!hasAgentBLore}
+                  placeholder={hasAgentBLore ? 'Optional character/role in this world (leave blank for neutral in-world reasoning)...' : ''}
                   className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
                 />
               </div>
+              <div>
+                <label className="text-[10px] text-amber-300/80 flex items-center gap-1 mb-0.5">
+                  <EyeOff className="w-3 h-3" /> Private Brief (Hidden from Counterparts)
+                </label>
+                <input
+                  type="text"
+                  value={agentBPrivateBrief}
+                  onChange={(e) => setAgentBPrivateBrief(e.target.value)}
+                  placeholder="Optional secret objective or hidden fact..."
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-amber-500/20 text-[11px] text-slate-200"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-0.5">Model Override</label>
+                  <select
+                    value={agentBModel}
+                    onChange={(e) => setAgentBModel(e.target.value)}
+                    className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] text-slate-200"
+                  >
+                    <option value="">Default</option>
+                    <option value="gemini-3-flash-preview">gemini-3-flash</option>
+                    <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite</option>
+                    <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-0.5">Temp (0-1.5)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="1.5"
+                    value={agentBTemp}
+                    onChange={(e) => setAgentBTemp(e.target.value)}
+                    placeholder="Auto"
+                    className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] text-slate-200"
+                  />
+                </div>
+              </div>
             </div>
+          </div>
+
+          {/* Multi-Voice Council Voices */}
+          <div className="p-3.5 rounded-xl bg-slate-900/50 border border-slate-800 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-emerald-300 uppercase tracking-wide">
+                Council Voices ({2 + extraAgents.length} Agents)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    addCouncilVoice({
+                      name: 'Gamma (Synthesizer)',
+                      corePremise:
+                        'You are the neutral Synthesizer. Detect false dichotomies between peers, merge valid invariants, and expose hidden contradictions.',
+                      colorTheme: '#10B981',
+                    })
+                  }
+                  className="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-semibold hover:bg-emerald-500/25 flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" /> Synthesizer
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    addCouncilVoice({
+                      name: "Delta (Devil's Advocate)",
+                      corePremise:
+                        "You are the Adversarial Skeptic. Attack premature consensus, demand falsifiable predictions, and challenge weak axioms.",
+                      colorTheme: '#EC4899',
+                    })
+                  }
+                  className="px-2 py-1 rounded-lg bg-pink-500/15 border border-pink-500/30 text-pink-300 text-[10px] font-semibold hover:bg-pink-500/25 flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" /> Skeptic
+                </button>
+              </div>
+            </div>
+
+            {extraAgents.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                {extraAgents.map((ag, idx) => (
+                  <div key={ag.id || idx} className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <input
+                        type="text"
+                        value={ag.name}
+                        onChange={(e) =>
+                          setExtraAgents((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item))
+                          )
+                        }
+                        className="flex-1 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setExtraAgents((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-1 text-slate-500 hover:text-rose-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={ag.corePremise}
+                      onChange={(e) =>
+                        setExtraAgents((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, corePremise: e.target.value } : item))
+                        )
+                      }
+                      className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] text-slate-200"
+                    />
+                    <input
+                      type="text"
+                      value={ag.privateBrief || ''}
+                      onChange={(e) =>
+                        setExtraAgents((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, privateBrief: e.target.value } : item))
+                        )
+                      }
+                      placeholder="Private brief (optional)..."
+                      className="w-full px-2 py-1 rounded bg-slate-900/60 border border-slate-800 text-[10px] text-slate-300"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Epistemic Field Rules & Scheduled World Shocks */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-3.5 rounded-xl bg-slate-900/50 border border-slate-800 space-y-2">
+              <span className="text-xs font-bold text-cyan-300 uppercase tracking-wide flex items-center gap-1.5">
+                <ShieldAlert className="w-3.5 h-3.5" /> Epistemic Field Rules
+              </span>
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={socraticOnly}
+                  onChange={(e) => setSocraticOnly(e.target.checked)}
+                  className="rounded border-slate-700 bg-slate-900 text-cyan-500"
+                />
+                Socratic-Only (must end with ?)
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={citeMemory}
+                  onChange={(e) => setCiteMemory(e.target.checked)}
+                  className="rounded border-slate-700 bg-slate-900 text-cyan-500"
+                />
+                Require Prior Memory Citation
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={strictFalsification}
+                  onChange={(e) => setStrictFalsification(e.target.checked)}
+                  className="rounded border-slate-700 bg-slate-900 text-cyan-500"
+                />
+                Strict Falsification Criteria
+              </label>
+              <label className="flex items-center gap-2 text-xs text-amber-300/90 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={disableMemoryRecall}
+                  onChange={(e) => setDisableMemoryRecall(e.target.checked)}
+                  className="rounded border-slate-700 bg-slate-900 text-amber-500"
+                />
+                Amnesia Mode (Disable Vector Memory)
+              </label>
+              <div className="flex items-center gap-2 pt-1">
+                <span className="text-[11px] text-slate-400">Word Cap:</span>
+                <input
+                  type="number"
+                  min={20}
+                  max={400}
+                  value={maxWords}
+                  onChange={(e) => setMaxWords(e.target.value)}
+                  placeholder="Unlimited"
+                  className="w-24 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-white"
+                />
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-900/50 border border-slate-800 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-rose-300 uppercase tracking-wide flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5" /> Scheduled World Shocks
+                </span>
+                <input
+                  type="checkbox"
+                  checked={shockEnabled}
+                  onChange={(e) => setShockEnabled(e.target.checked)}
+                  className="rounded border-slate-700 bg-slate-900 text-rose-500"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-400">Inject every</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={20}
+                  disabled={!shockEnabled}
+                  value={shockEveryNTurns}
+                  onChange={(e) => setShockEveryNTurns(Number(e.target.value))}
+                  className="w-16 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-white disabled:opacity-40"
+                />
+                <span className="text-[11px] text-slate-400">turns</span>
+              </div>
+              <textarea
+                rows={3}
+                disabled={!shockEnabled}
+                value={shockPrompt}
+                onChange={(e) => setShockPrompt(e.target.value)}
+                placeholder={"Pre-feed shocks (1 per line, stops after last):\nShock 1: Ultron hijacks the Helicarrier comms\nShock 2: The Containment Rune cracks"}
+                className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-white disabled:opacity-40"
+              />
+              {shockEnabled && shockPrompt.trim() && (
+                <div className="text-[10px] font-mono text-rose-300/80">
+                  {shockPrompt.split('\n').map((s) => s.trim()).filter(Boolean).length} queued shock(s) — auto-shocks stop once finished.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* World Lore / Movie Plot (.md or Paste) */}
+          <div className="p-3.5 rounded-xl bg-slate-900/50 border border-purple-500/30 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-purple-300 uppercase tracking-wide flex items-center gap-1.5">
+                <BookOpen className="w-3.5 h-3.5" /> World Lore / Plot History (.md or Paste)
+              </span>
+              <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setWorldLoreMode('shared')}
+                  className={`px-2 py-1 rounded-md font-semibold ${
+                    worldLoreMode === 'shared' ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Shared History
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorldLoreMode('asymmetric')}
+                  className={`px-2 py-1 rounded-md font-semibold ${
+                    worldLoreMode === 'asymmetric' ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Asymmetric Worlds
+                </button>
+              </div>
+            </div>
+
+            {worldLoreMode === 'shared' ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-slate-400">
+                    Chunked &amp; embedded into MongoDB vector memory as real history for all agents.
+                  </span>
+                  <label className="cursor-pointer inline-flex items-center gap-1 px-2 py-1 rounded bg-purple-500/15 border border-purple-500/30 text-purple-300 text-[10px] font-semibold hover:bg-purple-500/25">
+                    <Upload className="w-3 h-3" /> Upload .md / .txt
+                    <input
+                      type="file"
+                      accept=".md,.txt,text/markdown,text/plain"
+                      onChange={(e) => handleLoreFileUpload(e, setSharedWorldLore)}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                <textarea
+                  rows={3}
+                  value={sharedWorldLore}
+                  onChange={(e) => setSharedWorldLore(e.target.value)}
+                  placeholder="Paste any movie plot, historical timeline, or world lore here (optional)..."
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200"
+                />
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] text-indigo-300 font-semibold">Agent A Reality (.md)</span>
+                    <label className="cursor-pointer inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[10px]">
+                      <Upload className="w-2.5 h-2.5" /> .md
+                      <input
+                        type="file"
+                        accept=".md,.txt,text/markdown,text/plain"
+                        onChange={(e) => handleLoreFileUpload(e, setAgentAWorldLore)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={agentAWorldLore}
+                    onChange={(e) => setAgentAWorldLore(e.target.value)}
+                    placeholder="Paste Agent A's universe/movie plot..."
+                    className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-indigo-500/25 text-[11px] text-slate-200"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] text-amber-300 font-semibold">Agent B Reality (.md)</span>
+                    <label className="cursor-pointer inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px]">
+                      <Upload className="w-2.5 h-2.5" /> .md
+                      <input
+                        type="file"
+                        accept=".md,.txt,text/markdown,text/plain"
+                        onChange={(e) => handleLoreFileUpload(e, setAgentBWorldLore)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={agentBWorldLore}
+                    onChange={(e) => setAgentBWorldLore(e.target.value)}
+                    placeholder="Paste Agent B's universe/movie plot..."
+                    className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-amber-500/25 text-[11px] text-slate-200"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Action Buttons */}

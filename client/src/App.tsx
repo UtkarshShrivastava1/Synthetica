@@ -96,9 +96,14 @@ export const App: React.FC = () => {
     topic: string;
     maxTurns: number;
     agentConfig: {
-      agentA: { name: string; corePremise: string; colorTheme: string };
-      agentB: { name: string; corePremise: string; colorTheme: string };
+      agentA: { name: string; corePremise: string; privateBrief?: string; worldLore?: string; colorTheme: string; modelName?: string; temperature?: number };
+      agentB: { name: string; corePremise: string; privateBrief?: string; worldLore?: string; colorTheme: string; modelName?: string; temperature?: number };
+      extraAgents?: Array<{ id?: string; name: string; corePremise: string; privateBrief?: string; worldLore?: string; colorTheme: string }>;
     };
+    epistemicRules?: { socraticOnly: boolean; citeMemory: boolean; strictFalsification: boolean; maxWords?: number; disableMemoryRecall?: boolean };
+    shockConfig?: { enabled: boolean; everyNTurns: number; shockPrompt?: string };
+    worldLoreMode?: 'shared' | 'asymmetric';
+    sharedWorldLore?: string;
   }) => {
     try {
       const res = await fetch('/api/sessions', {
@@ -112,6 +117,24 @@ export const App: React.FC = () => {
       }
     } catch (err) {
       console.error('Error creating new session:', err);
+    }
+  };
+
+  const handleForkSession = async (turnIndex: number, interventionMessage?: string) => {
+    if (!activeSessionId) return;
+    try {
+      const res = await fetch(`/api/sessions/${activeSessionId}/fork`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ turnIndex, interventionMessage }),
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        setActiveSessionId(data.data._id);
+        setHighlightedTurnIndex(turnIndex);
+      }
+    } catch (err) {
+      console.error('Failed to fork session:', err);
     }
   };
 
@@ -170,8 +193,16 @@ export const App: React.FC = () => {
                 <ArenaView
                   session={session}
                   turns={visibleTurns}
+                  reflections={visibleReflections}
                   thinkingState={thinkingState}
                   highlightedTurnIndex={highlightedTurnIndex}
+                  onForkTurn={handleForkSession}
+                  onStart={startSession}
+                  onPause={pauseSession}
+                  onResume={resumeSession}
+                  onStep={stepSession}
+                  onOpenInterventionModal={() => setIsInterventionModalOpen(true)}
+                  onExtendSession={handleExtendSession}
                 />
               </div>
 

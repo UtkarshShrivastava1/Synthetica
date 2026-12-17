@@ -1,12 +1,22 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
+export type AxiomStatus = 'active' | 'challenged' | 'deprecated';
+
 export interface IAgentReflection extends Document {
   sessionId: string;
-  agentId: 'agent_a' | 'agent_b' | 'oracle';
+  agentId: string;
   turnIndex: number;
   insight: string;
   deltaStance: string;
   convergenceScore: number;
+  noveltyScore?: number;
+  rigorScore?: number;
+  ruleCompliance?: boolean;
+  refereeCritique?: string;
+  axiomStatus?: AxiomStatus;
+  challengedBy?: string;
+  challengeReason?: string;
+  isLoreMemory?: boolean;
   embedding: number[];
   createdAt: Date;
 }
@@ -14,11 +24,19 @@ export interface IAgentReflection extends Document {
 const AgentReflectionSchema = new Schema<IAgentReflection>(
   {
     sessionId: { type: String, required: true, index: true },
-    agentId: { type: String, enum: ['agent_a', 'agent_b', 'oracle'], required: true, index: true },
+    agentId: { type: String, required: true, index: true },
     turnIndex: { type: Number, required: true },
     insight: { type: String, required: true },
     deltaStance: { type: String, required: true },
     convergenceScore: { type: Number, required: true, min: 0.0, max: 1.0 },
+    noveltyScore: { type: Number, min: 0.0, max: 1.0, default: 0.7 },
+    rigorScore: { type: Number, min: 0.0, max: 1.0, default: 0.7 },
+    ruleCompliance: { type: Boolean, default: true },
+    refereeCritique: { type: String, default: '' },
+    axiomStatus: { type: String, enum: ['active', 'challenged', 'deprecated'], default: 'active' },
+    challengedBy: { type: String, default: '' },
+    challengeReason: { type: String, default: '' },
+    isLoreMemory: { type: Boolean, default: false },
     embedding: {
       type: [Number],
       required: true,

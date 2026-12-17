@@ -1,9 +1,30 @@
 export type SessionStatus = 'INITIALIZING' | 'RUNNING' | 'PAUSED' | 'CONVERGED' | 'EXHAUSTED' | 'FAILED';
 
 export interface IAgentConfig {
+  id?: string;
   name: string;
   corePremise: string;
+  privateBrief?: string;
+  worldLore?: string;
   colorTheme: string;
+  modelName?: string;
+  temperature?: number;
+}
+
+export interface IEpistemicRules {
+  socraticOnly: boolean;
+  citeMemory: boolean;
+  strictFalsification: boolean;
+  maxWords?: number;
+  disableMemoryRecall?: boolean;
+}
+
+export interface IShockConfig {
+  enabled: boolean;
+  everyNTurns: number;
+  shockPrompt?: string;
+  shockQueue?: string[];
+  shocksDelivered?: number;
 }
 
 export interface ISession {
@@ -15,7 +36,14 @@ export interface ISession {
   agentConfig: {
     agentA: IAgentConfig;
     agentB: IAgentConfig;
+    extraAgents?: IAgentConfig[];
   };
+  epistemicRules?: IEpistemicRules;
+  shockConfig?: IShockConfig;
+  worldLoreMode?: 'shared' | 'asymmetric';
+  worldLoreChunksCount?: number;
+  parentSessionId?: string | null;
+  forkedFromTurn?: number | null;
   metrics: {
     avgConvergenceScore: number;
     consecutiveHighScores: number;
@@ -35,26 +63,38 @@ export interface IRawTurn {
   turnId?: string;
   sessionId: string;
   turnIndex: number;
-  sender: 'agent_a' | 'agent_b' | 'oracle';
-  recipient: 'agent_a' | 'agent_b' | 'both';
+  sender: string;
+  recipient: string;
   message: string;
+  source?: 'gemini' | 'fallback' | 'oracle';
+  modelUsed?: string;
   retrievedMemories: IRetrievedMemory[];
   timestamp: string;
 }
 
+export type AxiomStatus = 'active' | 'challenged' | 'deprecated';
+
 export interface IAgentReflection {
   reflectionId: string;
   sessionId: string;
-  agentId: 'agent_a' | 'agent_b' | 'oracle';
+  agentId: string;
   turnIndex: number;
   insight: string;
   deltaStance: string;
   convergenceScore: number;
+  noveltyScore?: number;
+  rigorScore?: number;
+  ruleCompliance?: boolean;
+  refereeCritique?: string;
+  axiomStatus?: AxiomStatus;
+  challengedBy?: string;
+  challengeReason?: string;
+  isLoreMemory?: boolean;
   createdAt: string;
 }
 
 export interface IThinkingState {
-  agentId: 'agent_a' | 'agent_b';
+  agentId: string;
   step: 'retrieving' | 'deliberating' | 'reflecting' | null;
   turnIndex?: number;
 }

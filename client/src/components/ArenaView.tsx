@@ -16,28 +16,68 @@ import {
   Unlock,
   Volume2,
   Sparkles,
+  GitBranch,
+  ShieldCheck,
+  ShieldAlert,
+  Zap,
+  Maximize2,
+  Minimize2,
+  Play,
+  Pause,
+  SkipForward,
+  PlusCircle,
 } from 'lucide-react';
-import { ISession, IRawTurn, IThinkingState } from '../types';
+import { ISession, IRawTurn, IThinkingState, IAgentReflection } from '../types';
 import { FormattedMessage } from './FormattedMessage';
+import { ForkCompareModal } from './ForkCompareModal';
 
 interface ArenaViewProps {
   session: ISession | null;
   turns: IRawTurn[];
+  reflections?: IAgentReflection[];
   thinkingState: IThinkingState | null;
   highlightedTurnIndex?: number | null;
+  onForkTurn?: (turnIndex: number, interventionMessage?: string) => void;
+  onStart?: () => void;
+  onPause?: () => void;
+  onResume?: () => void;
+  onStep?: () => void;
+  onOpenInterventionModal?: () => void;
+  onExtendSession?: () => void;
 }
 
 export const ArenaView: React.FC<ArenaViewProps> = ({
   session,
   turns,
+  reflections = [],
   thinkingState,
   highlightedTurnIndex,
+  onForkTurn,
+  onStart,
+  onPause,
+  onResume,
+  onStep,
+  onOpenInterventionModal,
+  onExtendSession,
 }) => {
   const [expandedMemories, setExpandedMemories] = useState<Record<number, boolean>>({});
   const [copiedTurnIndex, setCopiedTurnIndex] = useState<number | null>(null);
+  const [forkingTurnIndex, setForkingTurnIndex] = useState<number | null>(null);
+  const [forkPrompt, setForkPrompt] = useState<string>('');
+  const [isCompareModalOpen, setIsCompareModalOpen] = useState<boolean>(false);
   const [layoutMode, setLayoutMode] = useState<'thread' | 'split'>('thread');
   const [autoScroll, setAutoScroll] = useState<boolean>(true);
   const [hasNewMessagesBelow, setHasNewMessagesBelow] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullscreen]);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const prevTurnCountRef = useRef<number>(turns.length);
@@ -120,36 +160,99 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
     colorTheme: '#F59E0B',
   };
 
+  const extraAgents = session?.agentConfig?.extraAgents || [];
+  const councilRoster = [
+    { id: 'agent_a', label: 'A', ...agentA },
+    { id: 'agent_b', label: 'B', ...agentB },
+    ...extraAgents.map((ag, idx) => ({
+      id: ag.id || `agent_${String.fromCharCode(99 + idx)}`,
+      label: String.fromCharCode(67 + idx),
+      ...ag,
+    })),
+  ];
+
+  const getAgentMeta = (agentId: string) => {
+    const found = councilRoster.find((a) => a.id === agentId);
+    if (found) return found;
+    return { id: agentId, label: agentId.slice(-1).toUpperCase(), name: agentId, colorTheme: '#10B981', corePremise: '' };
+  };
+
+  const reflectionByTurn = new Map<number, IAgentReflection>();
+  reflections.forEach((r) => reflectionByTurn.set(r.turnIndex, r));
+
   const isGenesis =
     session?.topic.toLowerCase().includes('genesis') ||
     session?.topic.toLowerCase().includes('first contact') ||
     session?.agentConfig?.agentA?.name.toLowerCase().includes('mind');
 
   return (
-    <div className="flex flex-col h-full bg-[#0B0F19]/95 border border-slate-800/90 rounded-2xl overflow-hidden shadow-2xl relative">
+    <div
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-40 flex flex-col bg-[#07090E] border-0 rounded-none overflow-hidden shadow-2xl'
+          : 'flex flex-col h-full bg-[#0B0F19]/95 border border-slate-800/90 rounded-2xl overflow-hidden shadow-2xl relative'
+      }
+    >
       {/* Arena Sub-header & Toolbar */}
       <div className="border-b border-slate-800/80 bg-slate-900/60 p-3 flex flex-wrap items-center justify-between gap-3">
         {/* Agent Identity Tabs */}
-        <div className="flex items-center gap-3">
-          {/* Agent A Chip */}
-          <div className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-indigo-950/40 border border-indigo-500/40 text-xs">
-            <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse"></span>
-            <span className="font-bold text-indigo-200">{agentA.name}</span>
-            <span className="text-[10px] text-indigo-400/80 uppercase font-mono">
-              {isGenesis ? 'Inquiry' : 'Thesis'}
-            </span>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {councilRoster.map((ag, idx) => (
+            <React.Fragment key={ag.id}>
+              {idx > 0 && <span className="text-slate-600 font-mono text-[10px]">vs</span>}
+              <div
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs"
+                style={{
+                  backgroundColor: `${ag.colorTheme || '#6366F1'}15`,
+                  borderColor: `${ag.colorTheme || '#6366F1'}55`,
+                }}
+              >
+                <span
+                  className="w-2 h-2 rounded-full animate-pulse"
+                  style={{ backgroundColor: ag.colorTheme || '#6366F1' }}
+                />
+                <span className="font-bold text-slate-100">{ag.name}</span>
+                {ag.privateBrief && (
+                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-900/80 text-slate-400 border border-slate-700" title="Has Private Brief">
+                    SECRET
+                  </span>
+                )}
+              </div>
+            </React.Fragment>
+          ))}
 
-          <span className="text-slate-600 font-mono text-xs">vs</span>
-
-          {/* Agent B Chip */}
-          <div className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-amber-950/40 border border-amber-500/40 text-xs">
-            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-            <span className="font-bold text-amber-200">{agentB.name}</span>
-            <span className="text-[10px] text-amber-400/80 uppercase font-mono">
-              {isGenesis ? 'Ontology' : 'Antithesis'}
+          {session?.forkedFromTurn != null && (
+            <button
+              onClick={() => setIsCompareModalOpen(true)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-950/70 hover:bg-cyan-900/80 border border-cyan-500/40 text-[10px] font-mono text-cyan-300 transition-colors"
+              title="Compare this branch side-by-side with parent session"
+            >
+              <GitBranch className="w-3 h-3" /> Forked @ T{session.forkedFromTurn + 1} (Compare)
+            </button>
+          )}
+          {session?.epistemicRules?.disableMemoryRecall && (
+            <span className="px-2 py-0.5 rounded-full bg-amber-950/70 border border-amber-500/40 text-[10px] font-mono text-amber-300">
+              Amnesia
             </span>
-          </div>
+          )}
+          {(session?.worldLoreChunksCount ?? 0) > 0 && (
+            <span
+              className="px-2 py-0.5 rounded-full bg-purple-950/70 border border-purple-500/40 text-[10px] font-mono text-purple-300"
+              title={`Mode: ${session?.worldLoreMode || 'shared'}`}
+            >
+              Lore: {session?.worldLoreChunksCount} chunks ({session?.worldLoreMode || 'shared'})
+            </span>
+          )}
+          {session?.shockConfig?.enabled && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-950/70 border border-rose-500/40 text-[10px] font-mono text-rose-300">
+              <Zap className="w-3 h-3" /> Shocks/{session.shockConfig.everyNTurns}t
+            </span>
+          )}
+          {session?.epistemicRules?.socraticOnly && (
+            <span className="px-2 py-0.5 rounded-full bg-indigo-950/70 border border-indigo-500/40 text-[10px] font-mono text-indigo-300">
+              Socratic
+            </span>
+          )}
         </div>
 
         {/* View Controls & Auto-scroll Lock */}
@@ -205,7 +308,86 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
             {autoScroll ? <Lock className="w-3 h-3 text-emerald-400" /> : <Unlock className="w-3 h-3" />}
             <span className="hidden sm:inline">{autoScroll ? 'Auto-Scroll ON' : 'Scroll Locked'}</span>
           </button>
+
+          {/* Fullscreen Mode Toggle */}
+          <button
+            onClick={() => setIsFullscreen(!isFullscreen)}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+              isFullscreen
+                ? 'bg-indigo-600 text-white border-indigo-500'
+                : 'bg-slate-800/60 hover:bg-slate-700/60 text-slate-300 border-slate-700/50'
+            }`}
+            title={isFullscreen ? 'Exit Fullscreen (Esc)' : 'Fullscreen Chat Mode'}
+          >
+            {isFullscreen ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+            <span className="hidden sm:inline">{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
+          </button>
         </div>
+
+        {/* Fullscreen Quick Action Bar (Start/Pause, Step, Intervene, Extend) */}
+        {isFullscreen && session && (
+          <div className="w-full flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
+            <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400">
+              <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-200">
+                Turn {session.currentTurn} / {session.maxTurns}
+              </span>
+              <span className="uppercase text-[10px] px-2 py-0.5 rounded bg-indigo-950/60 border border-indigo-500/30 text-indigo-300">
+                {session.status}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {session.status === 'INITIALIZING' && onStart && (
+                <button
+                  onClick={onStart}
+                  className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors"
+                >
+                  <Play className="w-3 h-3 fill-white" /> Start
+                </button>
+              )}
+              {session.status === 'RUNNING' && onPause && (
+                <button
+                  onClick={onPause}
+                  className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold transition-colors"
+                >
+                  <Pause className="w-3 h-3 fill-white" /> Pause
+                </button>
+              )}
+              {session.status === 'PAUSED' && onResume && (
+                <button
+                  onClick={onResume}
+                  className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors"
+                >
+                  <Play className="w-3 h-3 fill-white" /> Resume
+                </button>
+              )}
+              {(session.status === 'INITIALIZING' || session.status === 'PAUSED') && onStep && (
+                <button
+                  onClick={onStep}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold transition-colors"
+                >
+                  <SkipForward className="w-3 h-3 text-cyan-400" /> Step (+1)
+                </button>
+              )}
+              {onOpenInterventionModal && (
+                <button
+                  onClick={onOpenInterventionModal}
+                  className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-fuchsia-600/20 hover:bg-fuchsia-600/35 text-fuchsia-300 border border-fuchsia-500/40 text-[11px] font-bold transition-colors"
+                >
+                  <Sparkles className="w-3 h-3 text-fuchsia-400" /> Intervene
+                </button>
+              )}
+              {onExtendSession && (
+                <button
+                  onClick={onExtendSession}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-semibold transition-colors"
+                >
+                  <PlusCircle className="w-3 h-3" /> Extend (+6)
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Main Conversation Stream Container (Internal Scroll Only) */}
@@ -282,7 +464,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
               </div>
               <div className="text-xs">
                 <span className="font-bold text-white">
-                  {thinkingState.agentId === 'agent_a' ? agentA.name : agentB.name}
+                  {getAgentMeta(thinkingState.agentId).name}
                 </span>{' '}
                 <span className="text-slate-300">is</span>{' '}
                 <span className="font-semibold text-cyan-300 uppercase tracking-wider text-[11px]">
@@ -305,6 +487,16 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
           <ArrowDownCircle className="w-4 h-4" />
           <span>New Turns Below &bull; Click to View</span>
         </button>
+      )}
+
+      {session && (
+        <ForkCompareModal
+          isOpen={isCompareModalOpen}
+          onClose={() => setIsCompareModalOpen(false)}
+          currentSession={session}
+          currentTurns={turns}
+          currentReflections={reflections}
+        />
       )}
     </div>
   );
@@ -351,6 +543,8 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
     const hasMemories = turn.retrievedMemories && turn.retrievedMemories.length > 0;
     const isHighlighted = highlightedTurnIndex === turn.turnIndex;
     const wordCount = turn.message.trim().split(/\s+/).length;
+    const agentMeta = getAgentMeta(turn.sender);
+    const turnRefl = reflectionByTurn.get(turn.turnIndex);
 
     return (
       <div
@@ -367,36 +561,64 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
           className={`w-full rounded-2xl p-4 md:p-5 border shadow-xl transition-all ${
             isHighlighted
               ? 'ring-2 ring-cyan-400 border-cyan-400 bg-slate-900/90'
-              : isAgentA
+              : turn.sender === 'agent_a'
               ? 'bg-gradient-to-br from-[#121627] via-[#0F1422] to-[#0A0D17] border-indigo-500/35 hover:border-indigo-500/60'
-              : 'bg-gradient-to-br from-[#1C1713] via-[#161210] to-[#0E0C0B] border-amber-500/35 hover:border-amber-500/60'
+              : turn.sender === 'agent_b'
+              ? 'bg-gradient-to-br from-[#1C1713] via-[#161210] to-[#0E0C0B] border-amber-500/35 hover:border-amber-500/60'
+              : 'bg-gradient-to-br from-[#0F1F1B] via-[#0B1715] to-[#070E0D] border-emerald-500/35 hover:border-emerald-500/60'
           }`}
         >
           {/* Card Header */}
           <div className="flex items-center justify-between gap-3 mb-2.5 pb-2.5 border-b border-slate-800/70 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <div
-                className={`w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs ${
-                  isAgentA
-                    ? 'bg-indigo-600/30 text-indigo-300 border border-indigo-500/40'
-                    : 'bg-amber-600/30 text-amber-300 border border-amber-500/40'
-                }`}
+                className="w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs border"
+                style={{
+                  backgroundColor: `${agentMeta.colorTheme || '#10B981'}25`,
+                  borderColor: `${agentMeta.colorTheme || '#10B981'}60`,
+                  color: agentMeta.colorTheme || '#10B981',
+                }}
               >
-                {isAgentA ? 'A' : 'B'}
+                {agentMeta.label}
               </div>
-              <span className={`font-bold truncate ${isAgentA ? 'text-indigo-300' : 'text-amber-300'}`}>
-                {isAgentA ? agentA.name : agentB.name}
+              <span className="font-bold truncate text-slate-100">
+                {agentMeta.name}
               </span>
               <span className="mono-text text-[10px] px-2 py-0.5 rounded-full bg-slate-800/80 text-slate-400 border border-slate-700/60 shrink-0">
                 Turn #{turn.turnIndex + 1}
               </span>
+              {turn.source && (
+                <span
+                  className={`hidden md:inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-mono uppercase border ${
+                    turn.source === 'fallback'
+                      ? 'bg-amber-950/60 text-amber-300 border-amber-500/40'
+                      : 'bg-emerald-950/60 text-emerald-300 border-emerald-500/40'
+                  }`}
+                  title={turn.modelUsed ? `Model: ${turn.modelUsed}` : 'Generation source'}
+                >
+                  {turn.source === 'fallback' ? 'SCRIPTED FALLBACK' : `LIVE${turn.modelUsed ? `: ${turn.modelUsed}` : ''}`}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-2 text-slate-500 text-[11px] shrink-0">
+              {turnRefl && (
+                <div
+                  className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-900/90 border border-slate-700/70 text-[10px] font-mono"
+                  title={turnRefl.refereeCritique || 'Automated Referee Evaluation'}
+                >
+                  {turnRefl.ruleCompliance === false ? (
+                    <ShieldAlert className="w-3 h-3 text-rose-400" />
+                  ) : (
+                    <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                  )}
+                  <span className="text-cyan-300">N:{Math.round((turnRefl.noveltyScore ?? 0.72) * 100)}%</span>
+                  <span className="text-indigo-300">R:{Math.round((turnRefl.rigorScore ?? 0.75) * 100)}%</span>
+                </div>
+              )}
               <span className="text-[10px] font-mono text-slate-400 hidden sm:inline">
-                {wordCount} words
+                {wordCount}w
               </span>
-              <span>&bull;</span>
               <span className="flex items-center gap-1">
                 <Clock className="w-3 h-3" />
                 {new Date(turn.timestamp).toLocaleTimeString([], {
@@ -405,10 +627,23 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                   second: '2-digit',
                 })}
               </span>
+              {/* Fork from Turn Button */}
+              {onForkTurn && (
+                <button
+                  onClick={() => {
+                    setForkingTurnIndex(forkingTurnIndex === turn.turnIndex ? null : turn.turnIndex);
+                    setForkPrompt('');
+                  }}
+                  className="p-1 rounded hover:bg-cyan-950/60 text-slate-400 hover:text-cyan-300 transition-colors"
+                  title="Fork counterfactual timeline from this turn"
+                >
+                  <GitBranch className="w-3.5 h-3.5" />
+                </button>
+              )}
               {/* Copy Button */}
               <button
                 onClick={() => handleCopy(turn.message, turn.turnIndex)}
-                className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors ml-1"
+                className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
                 title="Copy turn message"
               >
                 {copiedTurnIndex === turn.turnIndex ? (
@@ -419,6 +654,36 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Inline Counterfactual Fork Prompt */}
+          {forkingTurnIndex === turn.turnIndex && onForkTurn && (
+            <div className="mb-3 p-2.5 rounded-xl bg-cyan-950/30 border border-cyan-500/40 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 animate-fade-in">
+              <input
+                type="text"
+                value={forkPrompt}
+                onChange={(e) => setForkPrompt(e.target.value)}
+                placeholder="Optional counterfactual intervention at fork..."
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-cyan-400"
+              />
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    onForkTurn(turn.turnIndex, forkPrompt);
+                    setForkingTurnIndex(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold flex items-center gap-1"
+                >
+                  <GitBranch className="w-3 h-3" /> Create Branch
+                </button>
+                <button
+                  onClick={() => setForkingTurnIndex(null)}
+                  className="px-2 py-1.5 rounded-lg text-slate-400 hover:text-white text-xs"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Turn Message Body with LaTeX Math Rendering */}
           <FormattedMessage

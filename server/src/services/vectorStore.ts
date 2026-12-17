@@ -26,7 +26,7 @@ export class VectorStoreService {
    */
   static async findSimilarReflections(
     sessionId: string,
-    agentId: 'agent_a' | 'agent_b',
+    agentId: string,
     queryVector: number[],
     limit: number = 3
   ): Promise<ISimilarMemory[]> {

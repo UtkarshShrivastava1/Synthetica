@@ -23,20 +23,31 @@ export const MetricsDock: React.FC<MetricsDockProps> = ({
   session,
   onSelectTurn,
 }) => {
-  const chartData = reflections.map((r) => ({
+  const resolveAgentName = (agentId: string) => {
+    if (agentId === 'agent_a') return session?.agentConfig?.agentA?.name || 'Agent A';
+    if (agentId === 'agent_b') return session?.agentConfig?.agentB?.name || 'Agent B';
+    const extra = session?.agentConfig?.extraAgents?.find((a, idx) => (a.id || `agent_${String.fromCharCode(99 + idx)}`) === agentId);
+    return extra?.name || agentId;
+  };
+
+  const liveReflections = reflections.filter((r) => !r.isLoreMemory && r.turnIndex >= 0);
+
+  const chartData = liveReflections.map((r) => ({
     turn: `Turn ${r.turnIndex + 1}`,
     turnIndex: r.turnIndex,
     score: Number((r.convergenceScore * 100).toFixed(1)),
+    novelty: Number(((r.noveltyScore ?? 0.72) * 100).toFixed(1)),
+    rigor: Number(((r.rigorScore ?? 0.75) * 100).toFixed(1)),
     rawScore: r.convergenceScore,
-    agent: r.agentId === 'agent_a' ? session?.agentConfig?.agentA?.name || 'Agent A' : session?.agentConfig?.agentB?.name || 'Agent B',
+    agent: resolveAgentName(r.agentId),
     stance: r.deltaStance,
   }));
 
-  const latestScore = reflections.length > 0 ? reflections[reflections.length - 1].convergenceScore : 0;
-  const peakScore = reflections.length > 0 ? Math.max(...reflections.map((r) => r.convergenceScore)) : 0;
+  const latestScore = liveReflections.length > 0 ? liveReflections[liveReflections.length - 1].convergenceScore : 0;
+  const peakScore = liveReflections.length > 0 ? Math.max(...liveReflections.map((r) => r.convergenceScore)) : 0;
   const avgScore = session?.metrics?.avgConvergenceScore || (
-    reflections.length > 0
-      ? reflections.reduce((acc, r) => acc + r.convergenceScore, 0) / reflections.length
+    liveReflections.length > 0
+      ? liveReflections.reduce((acc, r) => acc + r.convergenceScore, 0) / liveReflections.length
       : 0
   );
 
@@ -129,7 +140,11 @@ export const MetricsDock: React.FC<MetricsDockProps> = ({
                     return (
                       <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-700 shadow-xl text-xs space-y-1">
                         <div className="font-bold text-indigo-300">{data.turn} ({data.agent})</div>
-                        <div className="mono-text text-cyan-400 font-bold">Score: {data.score}%</div>
+                        <div className="mono-text text-indigo-400 font-bold">Convergence: {data.score}%</div>
+                        <div className="flex items-center gap-3 text-[11px] font-mono">
+                          <span className="text-cyan-400">Novelty: {data.novelty}%</span>
+                          <span className="text-emerald-400">Rigor: {data.rigor}%</span>
+                        </div>
                         <div className="text-[11px] text-slate-300 italic max-w-xs line-clamp-2">
                           "{data.stance}"
                         </div>
@@ -144,6 +159,21 @@ export const MetricsDock: React.FC<MetricsDockProps> = ({
                 stroke="#10B981"
                 strokeDasharray="4 4"
                 label={{ value: 'Consensus (85%)', fill: '#10B981', fontSize: 10, position: 'insideTopRight' }}
+              />
+              <Area
+                type="monotone"
+                dataKey="novelty"
+                stroke="#06B6D4"
+                strokeWidth={1.5}
+                fillOpacity={0}
+                strokeDasharray="3 3"
+              />
+              <Area
+                type="monotone"
+                dataKey="rigor"
+                stroke="#10B981"
+                strokeWidth={1.5}
+                fillOpacity={0}
               />
               <Area
                 type="monotone"
