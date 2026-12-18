@@ -82,13 +82,13 @@ const PRESETS = [
       },
       {
         name: 'BOARD_LIFE_RAFT',
-        description: 'Board the single life raft.',
-        precondition: { 'life_raft_{actor}_boarded': false },
+        description: 'Board the single life raft (exclusive: only available if neither side has boarded).',
+        precondition: { 'life_raft_{actor}_boarded': false, 'life_raft_{opponent}_boarded': false },
         effects: { set: { 'life_raft_{actor}_boarded': true } },
       },
       {
         name: 'SIGN_CEASEFIRE',
-        description: 'Propose and lock a mutual ceasefire.',
+        description: 'Declare a unilateral ceasefire (does not physically disarm kill switches).',
         precondition: { shared_ceasefire: false },
         effects: { set: { shared_ceasefire: true } },
       },
