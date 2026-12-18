@@ -46,7 +46,12 @@ export function useDialecticSocket(activeSessionId: string | null) {
       setTurns(data.turns);
       setReflections(data.reflections);
       setThinkingState(null);
-      if (data.session.status === 'CONVERGED' || data.session.status === 'EXHAUSTED' || data.session.status === 'FAILED') {
+      if (
+        data.session.status === 'CONVERGED' ||
+        data.session.status === 'EXHAUSTED' ||
+        data.session.status === 'FAILED' ||
+        data.session.status === 'RESOLVED'
+      ) {
         setTerminationReason(data.session.status);
       } else {
         setTerminationReason(null);
@@ -71,7 +76,18 @@ export function useDialecticSocket(activeSessionId: string | null) {
         if (exists) return prev;
         return [...prev, data];
       });
-      setSession((prev) => (prev ? { ...prev, currentTurn: data.turnIndex + 1 } : null));
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              currentTurn: data.turnIndex + 1,
+              deliberationTurnCount:
+                data.sender !== 'oracle' && data.turnType !== 'consequence' && data.turnType !== 'silence'
+                  ? (prev.deliberationTurnCount ?? 0) + 1
+                  : prev.deliberationTurnCount,
+            }
+          : null
+      );
     });
 
     socket.on('reflection:new', (data: IAgentReflection) => {
@@ -96,6 +112,19 @@ export function useDialecticSocket(activeSessionId: string | null) {
               }
             : r
         )
+      );
+    });
+
+    socket.on('session:worldState', (data: { sessionId: string; worldState: Record<string, any>; agentStatuses?: Record<string, any>; consequenceLog?: any[] }) => {
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              worldState: data.worldState,
+              ...(data.agentStatuses ? { agentStatuses: data.agentStatuses } : {}),
+              ...(data.consequenceLog ? { consequenceLog: data.consequenceLog } : {}),
+            }
+          : null
       );
     });
 

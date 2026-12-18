@@ -106,6 +106,37 @@ export class AiWorkerClient {
   }
 
   /**
+   * Request floor-bidding decision from gemini-flash / worker
+   */
+  static async arenaBid(payload: {
+    agent_id: string;
+    agent_name?: string;
+    core_premise: string;
+    private_brief?: string;
+    public_world_state?: Record<string, any>;
+    allowed_actions?: Array<Record<string, any>>;
+    recent_turns?: IRecentTurnPayload[];
+    whispers?: Array<{ from: string; text: string; turnIndex: number }>;
+    consecutive_speaks?: number;
+  }): Promise<{ intent: 'SPEAK' | 'ACT_SILENTLY' | 'STAY_SILENT'; urgency: number; reason: string }> {
+    try {
+      const response = await client.post<{
+        intent: 'SPEAK' | 'ACT_SILENTLY' | 'STAY_SILENT';
+        urgency: number;
+        reason: string;
+      }>('/api/arena-bid', payload);
+      return {
+        intent: response.data.intent || 'SPEAK',
+        urgency: typeof response.data.urgency === 'number' ? response.data.urgency : 5,
+        reason: response.data.reason || '',
+      };
+    } catch (error: any) {
+      console.error(`[AiWorkerClient] arenaBid failed: ${error.message}`);
+      return { intent: 'SPEAK', urgency: 5, reason: 'Fallback bid on worker error' };
+    }
+  }
+
+  /**
    * Request deliberate response generation from gemini-pro / worker
    */
   static async deliberate(
@@ -122,10 +153,31 @@ export class AiWorkerClient {
       modelName?: string;
       temperature?: number;
       promptMode?: 'minimal' | 'guided';
+      intent?: string;
+      publicWorldState?: Record<string, any>;
+      allowedActions?: Array<Record<string, any>>;
+      whispers?: Array<{ from: string; text: string; turnIndex: number }>;
+      hasActions?: boolean;
     }
-  ): Promise<{ response: string; source: 'gemini' | 'fallback'; modelUsed: string }> {
+  ): Promise<{
+    response: string;
+    private_thought?: string | null;
+    action?: string | null;
+    target?: string | null;
+    whisper?: { to: string; text: string } | null;
+    source: 'gemini' | 'fallback';
+    modelUsed: string;
+  }> {
     try {
-      const response = await client.post<{ response: string; source?: 'gemini' | 'fallback'; modelUsed?: string }>('/api/deliberate', {
+      const response = await client.post<{
+        response: string;
+        private_thought?: string | null;
+        action?: string | null;
+        target?: string | null;
+        whisper?: { to: string; text: string } | null;
+        source?: 'gemini' | 'fallback';
+        modelUsed?: string;
+      }>('/api/deliberate', {
         agent_id: agentId,
         core_premise: corePremise,
         retrieved_memories: retrievedMemories,
@@ -138,9 +190,18 @@ export class AiWorkerClient {
         model_name: options?.modelName || undefined,
         temperature: options?.temperature,
         prompt_mode: options?.promptMode || 'guided',
+        intent: options?.intent || 'SPEAK',
+        public_world_state: options?.publicWorldState,
+        allowed_actions: options?.allowedActions,
+        whispers: options?.whispers,
+        has_actions: options?.hasActions,
       });
       return {
         response: response.data.response,
+        private_thought: response.data.private_thought ?? null,
+        action: response.data.action ?? null,
+        target: response.data.target ?? null,
+        whisper: response.data.whisper ?? null,
         source: response.data.source || 'gemini',
         modelUsed: response.data.modelUsed || '',
       };

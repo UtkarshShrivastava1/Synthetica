@@ -24,11 +24,13 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenInterventionModal,
   onExtendSession,
 }) => {
+  const delibCount = session?.deliberationTurnCount ?? session?.currentTurn ?? 0;
   const isEnded =
     session &&
     (session.status === 'CONVERGED' ||
+      session.status === 'RESOLVED' ||
       session.status === 'EXHAUSTED' ||
-      session.currentTurn >= session.maxTurns);
+      delibCount >= session.maxTurns);
 
   const getStatusBadge = () => {
     if (!session) return null;
@@ -52,6 +54,13 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
             <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400" />
             SYNTHESIS CONVERGED
+          </span>
+        );
+      case 'RESOLVED':
+        return (
+          <span className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            OUTCOME RESOLVED
           </span>
         );
       case 'EXHAUSTED':
@@ -98,8 +107,11 @@ export const Header: React.FC<HeaderProps> = ({
           <Activity className="w-4 h-4 text-indigo-400 shrink-0" />
           <div className="flex flex-col truncate">
             <span className="text-xs font-medium text-slate-200 truncate">{session.topic}</span>
-            <span className="text-[11px] text-slate-400">
-              Turn <span className="text-indigo-300 font-semibold">{session.currentTurn}</span> of {session.maxTurns}
+            <span
+              className="text-[11px] text-slate-400"
+              title={`Total feed events: ${session.currentTurn}`}
+            >
+              Turn <span className="text-indigo-300 font-semibold">{delibCount}</span> of {session.maxTurns}
             </span>
           </div>
           <div className="shrink-0 ml-2">{getStatusBadge()}</div>

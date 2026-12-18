@@ -6,6 +6,47 @@ export interface ISimilarMemory {
   similarityScore: number;
 }
 
+export interface IMemoryCandidate extends ISimilarMemory {
+  agentId?: string;
+}
+
+/**
+ * Select up to `limit` memories while capping `oracle` entries to at most 1,
+ * capping self-generated axioms (`speakerId`) to at most 1, and excluding duplicate
+ * `insight` strings so old shocks or self-echoes don't crowd out evolving beliefs.
+ */
+export function selectDiverseMemories(
+  candidates: IMemoryCandidate[],
+  limit: number = 3,
+  speakerId?: string
+): ISimilarMemory[] {
+  const selected: ISimilarMemory[] = [];
+  const seenInsights = new Set<string>();
+  let oracleCount = 0;
+  let selfCount = 0;
+
+  for (const item of candidates) {
+    const normalized = item.insight.trim();
+    if (!normalized || seenInsights.has(normalized)) continue;
+    const isOracle = item.agentId === 'oracle' || normalized.startsWith('[EXTERNAL PERTURBATION]');
+    if (isOracle && oracleCount >= 1) continue;
+    const isSelf = Boolean(speakerId && item.agentId === speakerId && !isOracle);
+    if (isSelf && selfCount >= 1) continue;
+
+    seenInsights.add(normalized);
+    if (isOracle) oracleCount += 1;
+    if (isSelf) selfCount += 1;
+    selected.push({
+      reflectionId: item.reflectionId,
+      insight: item.insight,
+      similarityScore: item.similarityScore,
+    });
+    if (selected.length >= limit) break;
+  }
+
+  return selected;
+}
+
 export function cosineSimilarity(a: number[], b: number[]): number {
   if (!a || !b || a.length !== b.length || a.length === 0) return 0;
   let dotProduct = 0;
@@ -40,7 +81,7 @@ export class VectorStoreService {
             path: 'embedding',
             queryVector: queryVector,
             numCandidates: Math.max(limit * 5, 20),
-            limit: limit,
+            limit: Math.max(limit * 3, 9),
             filter: {
               sessionId: { $eq: sessionId },
               agentId: { $in: [agentId, 'oracle'] },
@@ -50,6 +91,7 @@ export class VectorStoreService {
         {
           $project: {
             _id: 1,
+            agentId: 1,
             insight: 1,
             similarityScore: { $meta: 'vectorSearchScore' },
           },
@@ -58,11 +100,16 @@ export class VectorStoreService {
 
       const results = await AgentReflection.aggregate(pipeline).exec();
       if (results && results.length > 0) {
-        return results.map((r) => ({
-          reflectionId: r._id.toString(),
-          insight: r.insight,
-          similarityScore: Number((r.similarityScore || 0).toFixed(4)),
-        }));
+        return selectDiverseMemories(
+          results.map((r) => ({
+            reflectionId: r._id.toString(),
+            agentId: r.agentId,
+            insight: r.insight,
+            similarityScore: Number((r.similarityScore || 0).toFixed(4)),
+          })),
+          limit,
+          agentId
+        );
       }
     } catch (atlasErr: any) {
       // Atlas $vectorSearch may fail if index is still indexing or when running against local standalone Mongo
@@ -78,7 +125,7 @@ export class VectorStoreService {
         axiomStatus: { $ne: 'deprecated' },
         $or: [{ confidence: { $gte: 0.25 } }, { confidence: { $exists: false } }],
       })
-        .select('_id insight embedding confidence turnIndex lastRecalledTurn')
+        .select('_id agentId insight embedding confidence turnIndex lastRecalledTurn')
         .lean();
 
       if (!priorReflections || priorReflections.length === 0) {
@@ -93,6 +140,7 @@ export class VectorStoreService {
         const recallScore = 0.65 * cos + 0.20 * conf + 0.15 * recencyDecay;
         return {
           reflectionId: (ref._id as any).toString(),
+          agentId: ref.agentId,
           insight: ref.insight,
           similarityScore: Number(cos.toFixed(4)),
           _recallScore: recallScore,
@@ -100,7 +148,7 @@ export class VectorStoreService {
       });
 
       scored.sort((a, b) => b._recallScore - a._recallScore);
-      const top = scored.slice(0, limit);
+      const top = selectDiverseMemories(scored, limit, agentId);
 
       // Update lastRecalledTurn on recalled memories
       if (top.length > 0 && currentTurn >= 0) {

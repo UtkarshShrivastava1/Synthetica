@@ -12,6 +12,16 @@ export interface IRawTurn extends Document {
   sender: string;
   recipient: string;
   message: string;
+  turnType?: 'dialogue' | 'consequence' | 'silence' | 'whisper' | 'oracle';
+  privateThought?: string;
+  intent?: 'SPEAK' | 'ACT_SILENTLY' | 'STAY_SILENT';
+  action?: string;
+  actionTarget?: string;
+  actionApplied?: boolean;
+  isBluff?: boolean;
+  isSilentAction?: boolean;
+  urgency?: number;
+  whisperTo?: string;
   source?: 'gemini' | 'fallback' | 'oracle';
   modelUsed?: string;
   retrievedMemories: IRetrievedMemory[];
@@ -31,6 +41,16 @@ const RawTurnSchema = new Schema<IRawTurn>(
     sender: { type: String, required: true },
     recipient: { type: String, required: true },
     message: { type: String, required: true },
+    turnType: { type: String, enum: ['dialogue', 'consequence', 'silence', 'whisper', 'oracle'], default: 'dialogue' },
+    privateThought: { type: String, default: '' },
+    intent: { type: String, enum: ['SPEAK', 'ACT_SILENTLY', 'STAY_SILENT'] },
+    action: { type: String, default: '' },
+    actionTarget: { type: String, default: '' },
+    actionApplied: { type: Boolean, default: false },
+    isBluff: { type: Boolean, default: false },
+    isSilentAction: { type: Boolean, default: false },
+    urgency: { type: Number },
+    whisperTo: { type: String, default: '' },
     source: { type: String, enum: ['gemini', 'fallback', 'oracle'], default: 'gemini' },
     modelUsed: { type: String, default: '' },
     retrievedMemories: { type: [RetrievedMemorySchema], default: [] },

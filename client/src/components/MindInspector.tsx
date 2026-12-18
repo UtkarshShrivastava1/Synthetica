@@ -27,12 +27,21 @@ export const MindInspector: React.FC<MindInspectorProps> = ({
   session,
   onSelectTurn,
 }) => {
-  const [selectedAgentFilter, setSelectedAgentFilter] = useState<'all' | 'agent_a' | 'agent_b'>('all');
+  const [selectedAgentFilter, setSelectedAgentFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const agentAName = session?.agentConfig?.agentA?.name || 'Agent A';
   const agentBName = session?.agentConfig?.agentB?.name || 'Agent B';
+  const agentFilterOptions = [
+    { id: 'agent_a', label: 'A', name: agentAName },
+    { id: 'agent_b', label: 'B', name: session?.agentConfig?.agentB?.name || 'Agent B' },
+    ...(session?.agentConfig?.extraAgents || []).map((ag, idx) => ({
+      id: ag.id || `agent_${String.fromCharCode(99 + idx)}`,
+      label: String.fromCharCode(67 + idx),
+      name: ag.name,
+    })),
+  ];
 
   const isGenesis =
     session?.topic.toLowerCase().includes('genesis') ||
@@ -120,26 +129,20 @@ export const MindInspector: React.FC<MindInspectorProps> = ({
             >
               All
             </button>
-            <button
-              onClick={() => setSelectedAgentFilter('agent_a')}
-              className={`px-2 py-1 rounded-md font-medium transition-colors ${
-                selectedAgentFilter === 'agent_a'
-                  ? 'bg-indigo-600/40 text-indigo-300'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              A
-            </button>
-            <button
-              onClick={() => setSelectedAgentFilter('agent_b')}
-              className={`px-2 py-1 rounded-md font-medium transition-colors ${
-                selectedAgentFilter === 'agent_b'
-                  ? 'bg-amber-600/40 text-amber-300'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              B
-            </button>
+            {agentFilterOptions.map((opt) => (
+              <button
+                key={opt.id}
+                onClick={() => setSelectedAgentFilter(opt.id)}
+                title={opt.name}
+                className={`px-2 py-1 rounded-md font-medium transition-colors ${
+                  selectedAgentFilter === opt.id
+                    ? 'bg-indigo-600/40 text-indigo-300'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
       </div>

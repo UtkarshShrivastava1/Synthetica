@@ -107,6 +107,13 @@ export const App: React.FC = () => {
     topology?: 'all_to_all' | 'ring' | 'star' | 'bottleneck' | 'pairwise_random';
     worldLoreMode?: 'shared' | 'asymmetric';
     sharedWorldLore?: string;
+    turnMode?: 'round_robin' | 'floor_bidding';
+    epilogueTurns?: number;
+    worldState?: Record<string, any>;
+    allowedActions?: any[];
+    hiddenWorldKeys?: string[];
+    agentStatuses?: Record<string, any>;
+    shockRules?: any[];
   }) => {
     try {
       const res = await fetch('/api/sessions', {
@@ -190,9 +197,9 @@ export const App: React.FC = () => {
         {activeTab === 'arena' && (
           <>
             {/* Dialectic Cockpit: Arena Stream (2/3) + Mind Inspector (1/3) */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 min-h-[580px]">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 min-h-[560px]">
               {/* Arena View: Dual Column Debate Feed */}
-              <div className="lg:col-span-8 h-[580px] lg:h-[620px]">
+              <div className="lg:col-span-8 h-[600px] lg:h-[calc(100vh-14.5rem)] min-h-[560px]">
                 <ArenaView
                   session={session}
                   turns={visibleTurns}
@@ -210,7 +217,7 @@ export const App: React.FC = () => {
               </div>
 
               {/* Mind Inspector: Introspective passes & delta-stances */}
-              <div className="lg:col-span-4 h-[580px] lg:h-[620px]">
+              <div className="lg:col-span-4 h-[520px] lg:h-[calc(100vh-14.5rem)] min-h-[560px]">
                 <MindInspector
                   reflections={visibleReflections}
                   session={session}

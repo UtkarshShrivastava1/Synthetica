@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
-import { Play, Pause, SkipForward, Plus, Zap, ShieldCheck, Activity, Radio, Brain } from 'lucide-react';
+import { Play, Pause, SkipForward, Plus, Zap, ShieldCheck, Activity, Radio, Brain, Download } from 'lucide-react';
 
 const SOCKET_SERVER_URL = (import.meta as any).env?.VITE_SOCKET_URL || 'http://127.0.0.1:5000';
 
@@ -196,6 +196,30 @@ export const WorldV2View: React.FC = () => {
     if (data.success && data.data) setWorld(data.data);
   };
 
+  const handleExportWorld = async (format: 'md' | 'json') => {
+    if (!world?.worldId) return;
+    try {
+      const res = await fetch(`/api/worlds/${world.worldId}/export`);
+      const data = await res.json();
+      if (!data.success || !data.data) return;
+
+      const content =
+        format === 'md' ? data.data.markdown : JSON.stringify(data.data, null, 2);
+      const mime = format === 'md' ? 'text/markdown;charset=utf-8;' : 'application/json';
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `Synthetica_WorldV2_${world.worldId.slice(-6)}_T${world.tick}.${format}`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Failed to export World v2 state:', err);
+    }
+  };
+
   const selectedOrg = world?.organisms?.find((o) => o.id === selectedOrgId) || world?.organisms?.[0];
 
   return (
@@ -257,6 +281,20 @@ export const WorldV2View: React.FC = () => {
               className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/40 text-xs font-bold"
             >
               <Zap className="w-3.5 h-3.5" /> Drought Shock
+            </button>
+            <button
+              onClick={() => handleExportWorld('md')}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 border border-cyan-500/40 text-xs font-bold"
+              title="Export World v2 Report (.md)"
+            >
+              <Download className="w-3.5 h-3.5" /> .md
+            </button>
+            <button
+              onClick={() => handleExportWorld('json')}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border border-indigo-500/40 text-xs font-bold"
+              title="Export World v2 Full State (.json)"
+            >
+              <Download className="w-3.5 h-3.5" /> .json
             </button>
           </div>
         )}

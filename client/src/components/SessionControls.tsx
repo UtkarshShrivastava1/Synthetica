@@ -30,7 +30,11 @@ export const SessionControls: React.FC<SessionControlsProps> = ({
   const isRunning = session.status === 'RUNNING';
   const isPaused = session.status === 'PAUSED';
   const isInitializing = session.status === 'INITIALIZING';
-  const isEnded = session.status === 'CONVERGED' || session.status === 'EXHAUSTED' || session.status === 'FAILED';
+  const isEnded =
+    session.status === 'CONVERGED' ||
+    session.status === 'RESOLVED' ||
+    session.status === 'EXHAUSTED' ||
+    session.status === 'FAILED';
 
   const totalTurns = turns.length;
 

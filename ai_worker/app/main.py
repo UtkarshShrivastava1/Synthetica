@@ -8,7 +8,7 @@ load_dotenv(override=True)
 
 from .config import GEMINI_API_KEY, DELIBERATION_MODEL, REFLECTION_MODEL, EMBEDDING_MODEL
 from .schemas.embedding import EmbedRequest, EmbedResponse
-from .schemas.deliberation import DeliberateRequest, DeliberateResponse
+from .schemas.deliberation import DeliberateRequest, DeliberateResponse, ArenaBidRequest, ArenaBidResponse
 from .schemas.reflection import ReflectRequest, ReflectResponse
 from .schemas.spatial import (
     SpatialReflectRequest,
@@ -31,6 +31,7 @@ from .schemas.cognition import (
 from .services.gemini_service import (
     generate_embedding,
     deliberate,
+    arena_bid,
     reflect,
     spatial_reflect,
     spatial_interact,
@@ -91,6 +92,24 @@ async def api_embed(request: EmbedRequest):
         raise HTTPException(status_code=500, detail=f"Embedding generation failed: {str(e)}")
 
 
+@app.post("/api/arena-bid", response_model=ArenaBidResponse)
+async def api_arena_bid(request: ArenaBidRequest):
+    try:
+        recent_turns_dict = [t.model_dump() for t in request.recent_turns]
+        data = await arena_bid(
+            agent_id=request.agent_id,
+            core_premise=request.core_premise,
+            private_brief=request.private_brief,
+            public_world_state=request.public_world_state,
+            recent_turns=recent_turns_dict,
+            whispers=request.whispers,
+            allowed_actions=request.allowed_actions,
+        )
+        return ArenaBidResponse(**data)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Arena bid failed: {str(e)}")
+
+
 @app.post("/api/deliberate", response_model=DeliberateResponse)
 async def api_deliberate(request: DeliberateRequest):
     try:
@@ -108,9 +127,18 @@ async def api_deliberate(request: DeliberateRequest):
             model_name=request.model_name,
             temperature=request.temperature,
             prompt_mode=request.prompt_mode,
+            intent=request.intent or "SPEAK",
+            public_world_state=request.public_world_state,
+            allowed_actions=request.allowed_actions,
+            whispers=request.whispers,
+            has_actions=request.has_actions,
         )
         return DeliberateResponse(
             response=result["response"],
+            private_thought=result.get("private_thought", ""),
+            action=result.get("action", "SPEAK"),
+            target=result.get("target"),
+            whisper=result.get("whisper"),
             source=result["source"],
             modelUsed=result["model_used"],
         )

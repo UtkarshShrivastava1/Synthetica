@@ -1,6 +1,54 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
-export type SessionStatus = 'INITIALIZING' | 'RUNNING' | 'PAUSED' | 'CONVERGED' | 'EXHAUSTED' | 'FAILED';
+export type SessionStatus = 'INITIALIZING' | 'RUNNING' | 'PAUSED' | 'CONVERGED' | 'RESOLVED' | 'EXHAUSTED' | 'FAILED';
+export type TurnMode = 'round_robin' | 'floor_bidding';
+export type AgentStatus = 'active' | 'escaped' | 'eliminated';
+
+export interface IArenaActionDef {
+  name: string;
+  description: string;
+  allowedAgents?: string[];
+  precondition?: Record<string, any>;
+  effects: {
+    set?: Record<string, number | string | boolean>;
+    delta?: Record<string, number>;
+    setAgentStatus?: Record<string, AgentStatus>;
+    revealKeys?: string[];
+  };
+  isIrreversible?: boolean;
+  endsRun?: boolean;
+  epilogueTurns?: number;
+  consequenceTemplate?: string;
+}
+
+export interface IShockRule {
+  id: string;
+  label: string;
+  triggerType: 'interval' | 'threshold';
+  everyTurns?: number;
+  condition?: string;
+  message: string;
+  revealKeys?: string[];
+  fired?: boolean;
+}
+
+export interface IWhisperEntry {
+  id: string;
+  fromAgent: string;
+  toAgent: string;
+  content: string;
+  turnNumber: number;
+}
+
+export interface IConsequenceEntry {
+  turnNumber: number;
+  actor: string;
+  action: string;
+  target?: string;
+  effectsApplied: Record<string, any>;
+  isBluff: boolean;
+  banner: string;
+}
 
 export interface IAgentConfig {
   id?: string;
@@ -38,7 +86,18 @@ export interface IDialecticSession extends Document {
   topic: string;
   maxTurns: number;
   currentTurn: number;
+  deliberationTurnCount?: number;
   status: SessionStatus;
+  turnMode?: TurnMode;
+  phase?: 'main' | 'epilogue';
+  epilogueRemaining?: number;
+  worldState?: Record<string, number | string | boolean>;
+  allowedActions?: IArenaActionDef[];
+  hiddenWorldKeys?: string[];
+  agentStatuses?: Record<string, AgentStatus>;
+  shockRules?: IShockRule[];
+  whisperLog?: IWhisperEntry[];
+  consequenceLog?: IConsequenceEntry[];
   agentConfig: {
     agentA: IAgentConfig;
     agentB: IAgentConfig;
@@ -95,11 +154,26 @@ const DialecticSessionSchema = new Schema<IDialecticSession>(
     topic: { type: String, required: true, trim: true },
     maxTurns: { type: Number, required: true, default: 12 },
     currentTurn: { type: Number, required: true, default: 0 },
+    deliberationTurnCount: { type: Number, default: 0 },
     status: {
       type: String,
-      enum: ['INITIALIZING', 'RUNNING', 'PAUSED', 'CONVERGED', 'EXHAUSTED', 'FAILED'],
+      enum: ['INITIALIZING', 'RUNNING', 'PAUSED', 'CONVERGED', 'RESOLVED', 'EXHAUSTED', 'FAILED'],
       default: 'INITIALIZING',
     },
+    turnMode: {
+      type: String,
+      enum: ['round_robin', 'floor_bidding'],
+      default: 'floor_bidding',
+    },
+    phase: { type: String, enum: ['main', 'epilogue'], default: 'main' },
+    epilogueRemaining: { type: Number, default: 0 },
+    worldState: { type: Schema.Types.Mixed, default: undefined },
+    allowedActions: { type: [Schema.Types.Mixed], default: [] },
+    hiddenWorldKeys: { type: [String], default: [] },
+    agentStatuses: { type: Schema.Types.Mixed, default: () => ({ agent_a: 'active', agent_b: 'active' }) },
+    shockRules: { type: [Schema.Types.Mixed], default: [] },
+    whisperLog: { type: [Schema.Types.Mixed], default: [] },
+    consequenceLog: { type: [Schema.Types.Mixed], default: [] },
     agentConfig: {
       agentA: { type: AgentConfigSchema, required: true },
       agentB: { type: AgentConfigSchema, required: true },

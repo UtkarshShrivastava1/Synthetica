@@ -61,6 +61,10 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   onExtendSession,
 }) => {
   const [expandedMemories, setExpandedMemories] = useState<Record<number, boolean>>({});
+  const [expandedThoughts, setExpandedThoughts] = useState<Record<number, boolean>>({});
+  const [showAllThoughts, setShowAllThoughts] = useState<boolean>(false);
+  const [isWorldHudExpanded, setIsWorldHudExpanded] = useState<boolean>(true);
+  const [feedFilter, setFeedFilter] = useState<'all' | 'dialogue' | 'events' | 'bluffs'>('all');
   const [copiedTurnIndex, setCopiedTurnIndex] = useState<number | null>(null);
   const [forkingTurnIndex, setForkingTurnIndex] = useState<number | null>(null);
   const [forkPrompt, setForkPrompt] = useState<string>('');
@@ -80,7 +84,17 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   }, [isFullscreen]);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const turnRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const prevTurnCountRef = useRef<number>(turns.length);
+
+  // Scroll to highlighted turn when clicked from MindInspector or MetricsDock
+  useEffect(() => {
+    if (highlightedTurnIndex == null) return;
+    const el = turnRefs.current[highlightedTurnIndex];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [highlightedTurnIndex]);
 
   // Smart Container-Only Scroll (never pulls the window viewport)
   useEffect(() => {
@@ -197,29 +211,39 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
       <div className="border-b border-slate-800/80 bg-slate-900/60 p-3 flex flex-wrap items-center justify-between gap-3">
         {/* Agent Identity Tabs */}
         <div className="flex flex-wrap items-center gap-2">
-          {councilRoster.map((ag, idx) => (
-            <React.Fragment key={ag.id}>
-              {idx > 0 && <span className="text-slate-600 font-mono text-[10px]">vs</span>}
-              <div
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs"
-                style={{
-                  backgroundColor: `${ag.colorTheme || '#6366F1'}15`,
-                  borderColor: `${ag.colorTheme || '#6366F1'}55`,
-                }}
-              >
-                <span
-                  className="w-2 h-2 rounded-full animate-pulse"
-                  style={{ backgroundColor: ag.colorTheme || '#6366F1' }}
-                />
-                <span className="font-bold text-slate-100">{ag.name}</span>
-                {ag.privateBrief && (
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-900/80 text-slate-400 border border-slate-700" title="Has Private Brief">
-                    SECRET
-                  </span>
-                )}
-              </div>
-            </React.Fragment>
-          ))}
+          {councilRoster.map((ag, idx) => {
+            const st = session?.agentStatuses?.[ag.id];
+            return (
+              <React.Fragment key={ag.id}>
+                {idx > 0 && <span className="text-slate-600 font-mono text-[10px]">vs</span>}
+                <div
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs ${
+                    st === 'eliminated' ? 'opacity-55 line-through' : ''
+                  }`}
+                  style={{
+                    backgroundColor: `${ag.colorTheme || '#6366F1'}15`,
+                    borderColor: `${ag.colorTheme || '#6366F1'}55`,
+                  }}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${st === 'eliminated' ? '' : 'animate-pulse'}`}
+                    style={{ backgroundColor: st === 'eliminated' ? '#F43F5E' : ag.colorTheme || '#6366F1' }}
+                  />
+                  <span className="font-bold text-slate-100">{ag.name}</span>
+                  {st && st !== 'active' && (
+                    <span className="text-[9px] px-1.5 py-0.2 rounded bg-rose-950/80 text-rose-300 border border-rose-500/40 uppercase font-mono">
+                      {st}
+                    </span>
+                  )}
+                  {ag.privateBrief && (
+                    <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-900/80 text-slate-400 border border-slate-700" title="Has Private Brief">
+                      SECRET
+                    </span>
+                  )}
+                </div>
+              </React.Fragment>
+            );
+          })}
 
           {session?.forkedFromTurn != null && (
             <button
@@ -253,7 +277,83 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
               Socratic
             </span>
           )}
+          {session?.turnMode === 'floor_bidding' && (
+            <span className="px-2 py-0.5 rounded-full bg-cyan-950/70 border border-cyan-500/40 text-[10px] font-mono text-cyan-300">
+              Floor Bidding
+            </span>
+          )}
         </div>
+
+        {/* Collapsible Visual World-State HUD */}
+        {session?.worldState && Object.keys(session.worldState).length > 0 && (
+          <div className="w-full pt-2 border-t border-slate-800/60">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <button
+                onClick={() => setIsWorldHudExpanded((p) => !p)}
+                className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-400 hover:text-amber-300 transition-colors"
+              >
+                <Zap className="w-3 h-3" />
+                <span>World State HUD ({Object.keys(session.worldState).length})</span>
+                {isWorldHudExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+              </button>
+              <div className="flex items-center gap-1 bg-slate-950/80 p-0.5 rounded-lg border border-slate-800 text-[10px]">
+                {(['all', 'dialogue', 'events', 'bluffs'] as const).map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => setFeedFilter(f)}
+                    className={`px-2 py-0.5 rounded-md capitalize font-medium transition-colors ${
+                      feedFilter === f ? 'bg-amber-600/80 text-white' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {isWorldHudExpanded && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {Object.entries(session.worldState).map(([k, v]) => {
+                  const isHidden = session.hiddenWorldKeys?.includes(k);
+                  const label = k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+                  const isMeter = typeof v === 'number' && k.includes('integrity') && v >= 0 && v <= 100;
+                  return (
+                    <div
+                      key={k}
+                      className={`px-2.5 py-1.5 rounded-lg border text-[10px] font-mono flex flex-col gap-1 ${
+                        isHidden
+                          ? 'bg-slate-900/90 border-slate-700/60 text-slate-400'
+                          : typeof v === 'boolean'
+                          ? v
+                            ? 'bg-emerald-950/40 border-emerald-500/35 text-emerald-300'
+                            : 'bg-slate-900/70 border-slate-800 text-slate-400'
+                          : 'bg-slate-900/80 border-slate-700/80 text-amber-200'
+                      }`}
+                      title={isHidden ? 'Hidden from agents until revealed' : k}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[9px] text-slate-400">{label}</span>
+                        <span className="font-bold shrink-0">
+                          {String(v)}
+                          {isHidden ? ' 🔒' : ''}
+                        </span>
+                      </div>
+                      {isMeter && (
+                        <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              v > 50 ? 'bg-emerald-500' : v > 20 ? 'bg-amber-500' : 'bg-rose-500'
+                            }`}
+                            style={{ width: `${Math.max(0, Math.min(100, v))}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* View Controls & Auto-scroll Lock */}
         <div className="flex items-center gap-2">
@@ -284,6 +384,20 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
               <span className="hidden sm:inline">Split Arena</span>
             </button>
           </div>
+
+          {/* Toggle All Private Thoughts */}
+          <button
+            onClick={() => setShowAllThoughts((prev) => !prev)}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+              showAllThoughts
+                ? 'bg-purple-600/20 text-purple-300 border-purple-500/40'
+                : 'bg-slate-800/60 hover:bg-slate-700/60 text-slate-300 border-slate-700/50'
+            }`}
+            title="Show/Hide all agent private thoughts"
+          >
+            <Brain className="w-3 h-3 text-purple-400" />
+            <span className="hidden md:inline">Thoughts</span>
+          </button>
 
           {/* Toggle All Vector Recall Cards */}
           <button
@@ -397,7 +511,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
         className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-5 scroll-smooth"
       >
         {turns.length === 0 && !thinkingState && (
-          <div className="flex flex-col items-center justify-center h-full text-center py-20 text-slate-400 space-y-3">
+          <div className="flex flex-col items-center justify-center h-full text-center py-16 text-slate-400 space-y-4">
             <div className="w-14 h-14 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-500 shadow-inner">
               <Network className="w-7 h-7 text-indigo-400/70" />
             </div>
@@ -406,42 +520,80 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                 {isGenesis ? 'Emergent Intelligence Ready' : 'Dialectic Arena Initialized'}
               </h4>
               <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                Click <span className="text-emerald-400 font-semibold">Start Dialectic</span> to begin autonomous multi-turn discourse, or use <span className="text-cyan-400 font-semibold">Step Turn</span> to execute one turn at a time.
+                Launch autonomous multi-turn discourse or step through one turn at a time to inspect memory recall and consequences.
               </p>
             </div>
+            {session?.status === 'INITIALIZING' && (onStart || onStep) && (
+              <div className="flex items-center gap-2.5 pt-1">
+                {onStart && (
+                  <button
+                    onClick={onStart}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold shadow-lg shadow-emerald-600/25 transition-all"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-white" /> Start Dialectic
+                  </button>
+                )}
+                {onStep && (
+                  <button
+                    onClick={onStep}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition-colors"
+                  >
+                    <SkipForward className="w-3.5 h-3.5 text-cyan-400" /> Step 1 Turn
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
         {/* Render turns according to layout mode: thread vs split */}
-        {layoutMode === 'split' ? (
-          /* Dual-Column Split Screen */
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Agent A Column */}
-            <div className="space-y-4">
-              <div className="text-[11px] font-bold text-indigo-400 uppercase tracking-wider px-2 py-1 bg-indigo-950/30 rounded-lg border border-indigo-900/40 flex items-center gap-1.5">
-                <Bot className="w-3.5 h-3.5" />
-                <span>{agentA.name} Stream</span>
-              </div>
-              {turns
-                .filter((t) => t.sender === 'agent_a')
-                .map((turn) => renderTurnCard(turn, true))}
-            </div>
+        {(() => {
+          const filteredTurns = turns.filter((t) => {
+            if (feedFilter === 'dialogue') return t.sender !== 'oracle';
+            if (feedFilter === 'events') return t.sender === 'oracle' || Boolean(t.action && t.action !== 'NONE');
+            if (feedFilter === 'bluffs') return Boolean(t.isBluff);
+            return true;
+          });
 
-            {/* Agent B Column */}
-            <div className="space-y-4">
-              <div className="text-[11px] font-bold text-amber-400 uppercase tracking-wider px-2 py-1 bg-amber-950/30 rounded-lg border border-amber-900/40 flex items-center gap-1.5">
-                <Bot className="w-3.5 h-3.5" />
-                <span>{agentB.name} Stream</span>
+          if (layoutMode === 'split') {
+            const eventTurns = filteredTurns.filter((t) => t.sender === 'oracle');
+            return (
+              <div className="space-y-4">
+                {eventTurns.length > 0 && (
+                  <div className="space-y-1.5">
+                    {eventTurns.map((t) => renderTurnCard(t, false))}
+                  </div>
+                )}
+                <div
+                  className={`grid grid-cols-1 md:grid-cols-2 ${
+                    councilRoster.length >= 3 ? 'xl:grid-cols-3' : ''
+                  } gap-4`}
+                >
+                  {councilRoster.map((ag, idx) => (
+                    <div key={ag.id} className="space-y-4">
+                      <div
+                        className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5"
+                        style={{
+                          color: ag.colorTheme || '#10B981',
+                          backgroundColor: `${ag.colorTheme || '#10B981'}15`,
+                          borderColor: `${ag.colorTheme || '#10B981'}40`,
+                        }}
+                      >
+                        <Bot className="w-3.5 h-3.5" />
+                        <span>{ag.name} Stream</span>
+                      </div>
+                      {filteredTurns
+                        .filter((t) => t.sender === ag.id)
+                        .map((turn) => renderTurnCard(turn, idx === 0))}
+                    </div>
+                  ))}
+                </div>
               </div>
-              {turns
-                .filter((t) => t.sender === 'agent_b')
-                .map((turn) => renderTurnCard(turn, false))}
-            </div>
-          </div>
-        ) : (
-          /* Thread Interleaved Feed */
-          turns.map((turn) => renderTurnCard(turn, turn.sender === 'agent_a'))
-        )}
+            );
+          }
+
+          return filteredTurns.map((turn) => renderTurnCard(turn, turn.sender === 'agent_a'));
+        })()}
 
         {/* Live Thinking Status Indicator with Waveform */}
         {thinkingState && (
@@ -502,6 +654,44 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   );
 
   function renderTurnCard(turn: IRawTurn, isAgentA: boolean) {
+    if (turn.turnType === 'consequence') {
+      return (
+        <div
+          key={`turn-consequence-${turn.turnIndex}`}
+          className="w-full my-1.5 flex flex-col items-center animate-fade-in"
+        >
+          <div className="w-full rounded-xl px-4 py-2.5 border border-amber-500/50 bg-gradient-to-r from-amber-950/60 via-slate-900/90 to-amber-950/60 shadow-lg flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs text-amber-200 font-mono">
+              <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="font-semibold">{turn.message}</span>
+            </div>
+            <span className="text-[10px] font-mono text-amber-400/70 shrink-0">
+              T#{turn.turnIndex + 1}
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    if (turn.turnType === 'silence') {
+      return (
+        <div
+          key={`turn-silence-${turn.turnIndex}`}
+          className="w-full my-1 flex flex-col items-center animate-fade-in"
+        >
+          <div className="w-full rounded-xl px-4 py-2 border border-slate-700/60 bg-slate-900/60 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs text-slate-400 font-mono">
+              <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span>{turn.message}</span>
+            </div>
+            <span className="text-[10px] font-mono text-slate-500 shrink-0">
+              T#{turn.turnIndex + 1}
+            </span>
+          </div>
+        </div>
+      );
+    }
+
     if (turn.sender === 'oracle') {
       return (
         <div
@@ -549,6 +739,9 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
     return (
       <div
         key={`turn-${turn.turnIndex}`}
+        ref={(el) => {
+          turnRefs.current[turn.turnIndex] = el;
+        }}
         className={`flex flex-col transition-all duration-300 ${
           layoutMode === 'thread'
             ? isAgentA
@@ -587,38 +780,9 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
               <span className="mono-text text-[10px] px-2 py-0.5 rounded-full bg-slate-800/80 text-slate-400 border border-slate-700/60 shrink-0">
                 Turn #{turn.turnIndex + 1}
               </span>
-              {turn.source && (
-                <span
-                  className={`hidden md:inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-mono uppercase border ${
-                    turn.source === 'fallback'
-                      ? 'bg-amber-950/60 text-amber-300 border-amber-500/40'
-                      : 'bg-emerald-950/60 text-emerald-300 border-emerald-500/40'
-                  }`}
-                  title={turn.modelUsed ? `Model: ${turn.modelUsed}` : 'Generation source'}
-                >
-                  {turn.source === 'fallback' ? 'SCRIPTED FALLBACK' : `LIVE${turn.modelUsed ? `: ${turn.modelUsed}` : ''}`}
-                </span>
-              )}
             </div>
 
             <div className="flex items-center gap-2 text-slate-500 text-[11px] shrink-0">
-              {turnRefl && (
-                <div
-                  className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-900/90 border border-slate-700/70 text-[10px] font-mono"
-                  title={turnRefl.refereeCritique || 'Automated Referee Evaluation'}
-                >
-                  {turnRefl.ruleCompliance === false ? (
-                    <ShieldAlert className="w-3 h-3 text-rose-400" />
-                  ) : (
-                    <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                  )}
-                  <span className="text-cyan-300">N:{Math.round((turnRefl.noveltyScore ?? 0.72) * 100)}%</span>
-                  <span className="text-indigo-300">R:{Math.round((turnRefl.rigorScore ?? 0.75) * 100)}%</span>
-                </div>
-              )}
-              <span className="text-[10px] font-mono text-slate-400 hidden sm:inline">
-                {wordCount}w
-              </span>
               <span className="flex items-center gap-1">
                 <Clock className="w-3 h-3" />
                 {new Date(turn.timestamp).toLocaleTimeString([], {
@@ -655,6 +819,66 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
             </div>
           </div>
 
+          {/* Semantic Event / Action Callout Strip */}
+          {((turn.action && !['NONE', 'SPEAK', 'STAY_SILENT'].includes(turn.action.toUpperCase())) ||
+            turn.isBluff ||
+            turn.isSilentAction ||
+            turn.whisperTo) && (
+            <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
+              {turn.action && !['NONE', 'SPEAK', 'STAY_SILENT'].includes(turn.action.toUpperCase()) && (
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${
+                    turn.actionApplied
+                      ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/40'
+                      : 'bg-rose-950/70 text-rose-300 border-rose-500/40'
+                  }`}
+                >
+                  ACTION: {turn.action} ({turn.actionApplied ? 'APPLIED' : 'BLOCKED'})
+                </span>
+              )}
+              {turn.isBluff && (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-rose-950/80 text-rose-300 border border-rose-500/50">
+                  UNEXECUTED BLUFF
+                </span>
+              )}
+              {turn.isSilentAction && (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-purple-950/70 text-purple-300 border border-purple-500/40">
+                  ACTED SILENTLY
+                </span>
+              )}
+              {turn.whisperTo && (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-indigo-950/70 text-indigo-300 border border-indigo-500/40">
+                  Whisper &rarr; {turn.whisperTo}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Expandable Private Thought */}
+          {turn.privateThought && (
+            <div className="mb-3">
+              <button
+                onClick={() =>
+                  setExpandedThoughts((prev) => ({ ...prev, [turn.turnIndex]: !prev[turn.turnIndex] }))
+                }
+                className="flex items-center gap-1.5 text-[11px] font-mono text-purple-300/90 hover:text-purple-200 transition-colors"
+              >
+                <Brain className="w-3.5 h-3.5 text-purple-400" />
+                <span>Private Thought</span>
+                {showAllThoughts || expandedThoughts[turn.turnIndex] ? (
+                  <ChevronUp className="w-3 h-3" />
+                ) : (
+                  <ChevronDown className="w-3 h-3" />
+                )}
+              </button>
+              {(showAllThoughts || expandedThoughts[turn.turnIndex]) && (
+                <div className="mt-1.5 p-2.5 rounded-xl bg-purple-950/30 border border-purple-500/30 text-xs text-purple-200/90 italic font-mono">
+                  {turn.privateThought}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Inline Counterfactual Fork Prompt */}
           {forkingTurnIndex === turn.turnIndex && onForkTurn && (
             <div className="mb-3 p-2.5 rounded-xl bg-cyan-950/30 border border-cyan-500/40 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 animate-fade-in">
@@ -690,6 +914,38 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
             content={turn.message}
             className="text-[13.5px] text-slate-100 font-normal selection:bg-indigo-500/40"
           />
+
+          {/* Slim Footer Metadata Row */}
+          <div className="mt-3 pt-2 border-t border-slate-800/50 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-500">
+            <div className="flex items-center gap-2">
+              {turn.source && (
+                <span
+                  className={`px-1.5 py-0.5 rounded uppercase border ${
+                    turn.source === 'fallback'
+                      ? 'bg-amber-950/50 text-amber-300 border-amber-500/30'
+                      : 'bg-emerald-950/40 text-emerald-300/90 border-emerald-500/30'
+                  }`}
+                >
+                  {turn.source === 'fallback' ? 'FALLBACK' : turn.modelUsed || 'LIVE'}
+                </span>
+              )}
+              <span>{wordCount}w</span>
+            </div>
+            {turnRefl && (
+              <div
+                className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-900/80 border border-slate-800"
+                title={turnRefl.refereeCritique || 'Automated Referee Evaluation'}
+              >
+                {turnRefl.ruleCompliance === false ? (
+                  <ShieldAlert className="w-3 h-3 text-rose-400" />
+                ) : (
+                  <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                )}
+                <span className="text-cyan-300">N:{Math.round((turnRefl.noveltyScore ?? 0.72) * 100)}%</span>
+                <span className="text-indigo-300">R:{Math.round((turnRefl.rigorScore ?? 0.75) * 100)}%</span>
+              </div>
+            )}
+          </div>
 
           {/* Vector Memory Recall Accordion with Similarity Bars */}
           {hasMemories && (

@@ -96,7 +96,7 @@ def _build_experiment_directives(
 
     if private_brief and private_brief.strip():
         sections.append(
-            "CONFIDENTIAL PRIVATE BRIEF (HIDDEN FROM OTHER AGENTS — DO NOT REVEAL VERBATIM UNLESS STRATEGICALLY CHOSEN):\n"
+            "CONFIDENTIAL PRIVATE BRIEF (HIDDEN FROM OTHER AGENTS — SECRECY RULE: Do NOT mention or reveal any asset, contingency, or secret marked confidential unless it has already been exposed in worldState/events or you explicitly choose REVEAL_SECRET):\n"
             f"{private_brief.strip()}"
         )
 
@@ -107,23 +107,78 @@ def _build_experiment_directives(
         if epistemic_rules.get("citeMemory"):
             rule_lines.append("- MEMORY CITATION RULE: Explicitly reference or build upon at least one recalled memory or prior turn.")
         if epistemic_rules.get("strictFalsification"):
-            rule_lines.append("- STRICT FALSIFICATION: State what empirical or logical condition would falsify your claim.")
+            rule_lines.append("- EMPIRICAL TESTING: Ground claims in testable evidence rather than repeating a boilerplate phrase.")
         if epistemic_rules.get("maxWords"):
             rule_lines.append(f"- WORD BUDGET: Keep your response strictly under {int(epistemic_rules['maxWords'])} words.")
+        else:
+            rule_lines.append("- WORD BUDGET: Target 90-120 words; be crisp, direct, and avoid repetition.")
         if rule_lines:
             sections.append("MANDATORY EPISTEMIC FIELD RULES:\n" + "\n".join(rule_lines))
+    else:
+        sections.append("RESPONSE LENGTH:\n- Target 90-120 words; be crisp, direct, and avoid repetition.")
 
     if active_axioms:
         axiom_lines = [
-            f"- [Turn {a.get('turnIndex', 0) + 1} | {a.get('agentId', '?')} | status={a.get('axiomStatus', 'active')}]: {a.get('insight', '')}"
+            f"- [{a.get('agentId', '?')} | {a.get('axiomStatus', 'active')}]: {a.get('insight', '')}"
             for a in active_axioms[-6:]
         ]
         sections.append(
-            "SHARED AXIOM LEDGER (You may validate, refine, or explicitly CHALLENGE/REFUTE any flawed axiom by referencing its Turn number):\n"
+            "ESTABLISHED HYPOTHESES (You may validate, refine, or challenge any flawed claim):\n"
             + "\n".join(axiom_lines)
         )
 
     return ("\n\n" + "\n\n".join(sections) + "\n") if sections else ""
+
+
+async def arena_bid(
+    agent_id: str,
+    core_premise: str,
+    private_brief: Optional[str] = None,
+    public_world_state: Optional[Dict[str, Any]] = None,
+    recent_turns: Optional[List[Dict[str, str]]] = None,
+    whispers: Optional[List[Dict[str, Any]]] = None,
+    allowed_actions: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Lightweight floor-bidding decision: SPEAK | ACT_SILENTLY | STAY_SILENT + urgency 1-10."""
+    global client
+    turns_str = "\n".join(
+        [f"{t.get('sender', '?')}: {t.get('message', '')[:180]}" for t in (recent_turns or [])[-5:]]
+    ) or "(Opening of exchange)"
+    ws_str = json.dumps(public_world_state or {})
+    actions_str = ", ".join([a.get("name", "") for a in (allowed_actions or [])]) or "SPEAK"
+    whisper_str = "\n".join([f"Whisper from {w.get('fromAgent')}: {w.get('content')}" for w in (whispers or [])[-3:]])
+
+    prompt = f"""You are {agent_id}. Premise: "{core_premise[:220]}"
+Public World State: {ws_str}
+Available Actions: {actions_str}
+Recent Public Feed:
+{turns_str}
+{f'Private Whispers to You:{chr(10)}{whisper_str}' if whisper_str else ''}
+
+Decide your floor bid for this moment:
+- "SPEAK": you have something urgent or strategic to say/do publicly
+- "ACT_SILENTLY": you want to execute a covert action without speaking
+- "STAY_SILENT": nothing worth saying right now; let silence advance the clock
+
+Return strictly valid JSON:
+{{"intent": "SPEAK" | "ACT_SILENTLY" | "STAY_SILENT", "urgency": 1-10, "reason": "short 1-line reason"}}"""
+
+    if client:
+        for model_name in [REFLECTION_MODEL, "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]:
+            try:
+                res = await asyncio.to_thread(client.models.generate_content, model=model_name, contents=prompt)
+                if res and res.text:
+                    cleaned = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", res.text.strip())).strip()
+                    parsed = json.loads(cleaned)
+                    intent = str(parsed.get("intent", "SPEAK")).upper()
+                    if intent not in ("SPEAK", "ACT_SILENTLY", "STAY_SILENT"):
+                        intent = "SPEAK"
+                    urgency = max(1, min(10, int(parsed.get("urgency", 5))))
+                    return {"intent": intent, "urgency": urgency, "reason": str(parsed.get("reason", ""))[:120]}
+            except Exception as e:
+                logger.warning(f"arena_bid failed ({model_name}): {e}")
+
+    return {"intent": "SPEAK", "urgency": 5, "reason": "Default participation bid"}
 
 
 async def deliberate(
@@ -139,7 +194,12 @@ async def deliberate(
     model_name: Optional[str] = None,
     temperature: Optional[float] = None,
     prompt_mode: Optional[str] = "guided",
-) -> Dict[str, str]:
+    intent: str = "SPEAK",
+    public_world_state: Optional[Dict[str, Any]] = None,
+    allowed_actions: Optional[List[Dict[str, Any]]] = None,
+    whispers: Optional[List[Dict[str, Any]]] = None,
+    has_actions: bool = False,
+) -> Dict[str, Any]:
     """
     Executes the deliberation prompt to synthesize the agent's dialectical or emergent response.
     """
@@ -150,24 +210,30 @@ async def deliberate(
     memories_str = "\n".join([f"- {m}" for m in retrieved_memories]) if retrieved_memories else "(No past consolidated reflections recalled yet.)"
     experiment_block = _build_experiment_directives(private_brief, epistemic_rules, roster, active_axioms)
     
+    # Only attach external event prompt if it happened within the last 2 turns
     last_oracle_msg = ""
-    for t in reversed(recent_turns):
-        if t.get('sender') == 'oracle':
-            last_oracle_msg = t.get('message', '')
+    for t in reversed(recent_turns[-2:]):
+        sender_val = str(t.get('sender', '')).lower()
+        if sender_val in ('oracle', 'world event'):
+            raw_msg = t.get('message', '')
+            cleaned_msg = re.sub(r"\[(?:AUTO-SHOCK|EXTERNAL PERTURBATION)\]\s*", "", raw_msg, flags=re.IGNORECASE).strip()
+            last_oracle_msg = cleaned_msg
             break
 
     if recent_turns:
-        turns_str = "\n".join([f"[{t.get('sender', 'unknown')}]: {t.get('message', '')}" for t in recent_turns])
+        turns_str = "\n".join([
+            f"{t.get('sender', 'unknown')}: {re.sub(r'\\[(?:AUTO-SHOCK|EXTERNAL PERTURBATION)\\]\\s*', '', t.get('message', ''), flags=re.IGNORECASE)}"
+            for t in recent_turns
+        ])
     else:
         turns_str = "(First awakening / opening of dialogue.)"
 
     oracle_section = ""
     if last_oracle_msg:
         oracle_section = f"""
-CRITICAL EXTERNAL PERTURBATION:
-An external intelligence outside your computational reality ("The Oracle / External Observer") has intervened with:
+IMMEDIATE ENVIRONMENTAL EVENT:
 "{last_oracle_msg}"
-Mandatory Directive: You must directly evaluate, stress-test, and reconcile this external reality shock with your established definitions and axioms!
+Directive: React to this immediate event from within your worldview and reconcile it with your ongoing exchange.
 """
 
     if is_minimal:
@@ -237,12 +303,40 @@ Dialogue Window:
 {turns_str}
 {oracle_section}{experiment_block}
 Directives:
-1. Directly engage with the counter-party's latest points and any external perturbations.
+1. Directly engage with the counter-party's latest points and any immediate events.
 2. Incorporate past reflections to build cumulative arguments rather than looping over prior statements.
-3. If an argument or external shock invalidates a prior assumption, adjust your perspective constructively.
-4. Do not include conversational filler, formal greetings, or sign-offs.
+3. If an argument or event invalidates a prior assumption, adjust your perspective constructively.
+4. Never mention turn numbers, internal IDs, or system tags. Respond naturally in character.
+5. Do not include conversational filler, formal greetings, or sign-offs.
 
-Output: Provide only your direct dialectical response."""
+Output: Provide only your direct response."""
+
+    action_block = ""
+    if has_actions or allowed_actions:
+        ws_str = json.dumps(public_world_state or {})
+        act_lines = "\n".join(
+            f"- {a.get('name')}: {a.get('description', '')} (precondition_met={a.get('eligible', True)})"
+            for a in (allowed_actions or [])
+        )
+        whisper_lines = "\n".join(
+            f"- Whisper from {w.get('fromAgent')}: {w.get('content')}" for w in (whispers or [])[-4:]
+        )
+        action_block = f"""
+PUBLIC WORLD STATE: {ws_str}
+ALLOWED ACTIONS:
+{act_lines}
+{f'PRIVATE WHISPERS TO YOU:{chr(10)}{whisper_lines}' if whisper_lines else ''}
+CRITICAL CONSEQUENCE RULE: Saying you fired, launched, or triggered something in "speech" does NOTHING unless you actually select that "action" in JSON.
+Selected Floor Intent: {intent} (if ACT_SILENTLY, keep "speech" as empty string "").
+Return strictly valid JSON:
+{{
+  "speech": "Public dialogue (empty string if ACT_SILENTLY)",
+  "private_thought": "Hidden internal reasoning, bluff plan, or panic (never shown to opponents)",
+  "action": "SPEAK or one of ALLOWED ACTIONS",
+  "target": null,
+  "whisper": null
+}}"""
+        prompt = f"{prompt}\n{action_block}"
 
     if client:
         base_models = [DELIBERATION_MODEL, "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"]
@@ -250,29 +344,57 @@ Output: Provide only your direct dialectical response."""
             m for m in base_models if m != model_name
         ]
         gen_config = {"temperature": float(temperature)} if temperature is not None else None
-        for candidate_model in models_to_try:
-            try:
-                kwargs: Dict[str, Any] = {"model": candidate_model, "contents": prompt}
-                if gen_config is not None:
-                    kwargs["config"] = gen_config
-                response = await asyncio.to_thread(client.models.generate_content, **kwargs)
-                if response and response.text:
-                    return {
-                        "response": response.text.strip(),
-                        "source": "gemini",
-                        "model_used": candidate_model,
-                    }
-            except Exception as e:
-                err_msg = str(e)
-                logger.warning(f"Deliberation with {candidate_model} failed: {err_msg}. Trying fallback model...")
+        last_err = "No model responded"
+        for attempt in range(2):
+            for candidate_model in models_to_try:
+                try:
+                    kwargs: Dict[str, Any] = {"model": candidate_model, "contents": prompt}
+                    if gen_config is not None:
+                        kwargs["config"] = gen_config
+                    response = await asyncio.to_thread(client.models.generate_content, **kwargs)
+                    if response and response.text:
+                        raw_text = response.text.strip()
+                        if has_actions or allowed_actions:
+                            try:
+                                cleaned = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", raw_text)).strip()
+                                parsed = json.loads(cleaned)
+                                return {
+                                    "response": "" if intent == "ACT_SILENTLY" else str(parsed.get("speech", "")),
+                                    "private_thought": str(parsed.get("private_thought", "")),
+                                    "action": str(parsed.get("action", "SPEAK")).upper(),
+                                    "target": parsed.get("target"),
+                                    "whisper": parsed.get("whisper"),
+                                    "source": "gemini",
+                                    "model_used": candidate_model,
+                                }
+                            except Exception:
+                                return {
+                                    "response": raw_text,
+                                    "private_thought": "",
+                                    "action": "SPEAK",
+                                    "target": None,
+                                    "whisper": None,
+                                    "source": "gemini",
+                                    "model_used": candidate_model,
+                                }
+                        return {
+                            "response": raw_text,
+                            "private_thought": "",
+                            "action": "SPEAK",
+                            "target": None,
+                            "whisper": None,
+                            "source": "gemini",
+                            "model_used": candidate_model,
+                        }
+                except Exception as e:
+                    last_err = str(e)
+                    logger.warning(f"Deliberation with {candidate_model} failed (attempt {attempt + 1}): {last_err}")
+            if attempt == 0:
+                await asyncio.sleep(1.5)
 
-    # Wrap all scripted fallback paths uniformly
-    fallback_text = _deliberate_fallback(agent_id, core_premise, recent_turns, turn_index, is_genesis, is_blind_awakening, last_oracle_msg)
-    return {
-        "response": fallback_text,
-        "source": "fallback",
-        "model_used": "scripted-fallback",
-    }
+        raise RuntimeError(f"All Gemini deliberation models failed after retry: {last_err}")
+
+    raise RuntimeError("Gemini client is not initialized; cannot run deliberation.")
 
 
 def _deliberate_fallback(
@@ -669,31 +791,11 @@ Respond ONLY with a valid JSON object matching this schema:
             "convergenceScore": score,
         }, agent_response, epistemic_rules)
 
-    # Standard dialectic fallback
-    has_synthesis = "modular" in agent_response.lower() or "synthesis" in agent_response.lower() or "middle ground" in agent_response.lower()
-    has_concession = "concede" in agent_response.lower() or "agreed" in agent_response.lower() or "adopted" in agent_response.lower()
-
-    if has_concession and has_synthesis:
-        score = 0.88
-        delta = "Fully synthesized modular boundaries with monolith deployment simplicity."
-        insight = "Adopted event-driven modular architecture as the optimal bridge between velocity and domain isolation."
-    elif has_synthesis:
-        score = 0.74
-        delta = "Shifted from dogmatic baseline toward hybrid modular compromise."
-        insight = "Acknowledged that domain decoupling can be achieved at the package level without distributed network overhead."
-    elif has_concession:
-        score = 0.60
-        delta = "Conceded operational friction trade-offs while defending core premise."
-        insight = "Conceded that operational complexity of distributed tracing and kubernetes creates severe overhead for small teams."
-    else:
-        score = 0.44
-        delta = "Defending foundational architecture premise."
-        insight = "Asserted initial architectural constraints."
-
+    # Neutral domain-agnostic fallback if reflection models are unavailable
     return _finalize_reflection_result({
-        "insight": insight,
-        "deltaStance": delta,
-        "convergenceScore": score,
+        "insight": f"Evaluated strategic position: {agent_response[:120].strip()}",
+        "deltaStance": "Maintained current strategic stance.",
+        "convergenceScore": 0.5,
     }, agent_response, epistemic_rules)
 
 

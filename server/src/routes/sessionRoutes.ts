@@ -111,6 +111,13 @@ sessionRouter.post('/', async (req: Request, res: Response) => {
       topology = 'all_to_all',
       worldLoreMode = 'shared',
       sharedWorldLore = '',
+      turnMode = 'round_robin',
+      epilogueTurns = 0,
+      worldState,
+      allowedActions,
+      hiddenWorldKeys,
+      agentStatuses,
+      shockRules,
     } = req.body;
 
     if (!topic || !agentConfig?.agentA || !agentConfig?.agentB) {
@@ -175,6 +182,13 @@ sessionRouter.post('/', async (req: Request, res: Response) => {
       topology,
       worldLoreMode,
       worldLoreChunksCount: 0,
+      turnMode: turnMode === 'floor_bidding' ? 'floor_bidding' : 'round_robin',
+      epilogueTurns: Number(epilogueTurns) || 0,
+      ...(worldState && typeof worldState === 'object' ? { worldState } : {}),
+      ...(Array.isArray(allowedActions) ? { allowedActions } : {}),
+      ...(Array.isArray(hiddenWorldKeys) ? { hiddenWorldKeys } : {}),
+      ...(agentStatuses && typeof agentStatuses === 'object' ? { agentStatuses } : {}),
+      ...(Array.isArray(shockRules) ? { shockRules } : {}),
       metrics: {
         avgConvergenceScore: 0,
         consecutiveHighScores: 0,
@@ -364,11 +378,19 @@ sessionRouter.get('/:id/export', async (req: Request, res: Response) => {
     const turns = await RawTurn.find({ sessionId: req.params.id }).sort({ turnIndex: 1 }).lean();
     const reflections = await AgentReflection.find({ sessionId: req.params.id }).sort({ turnIndex: 1 }).select('-embedding').lean();
 
+    const nonOracleTurns = turns.filter((t) => t.sender !== 'oracle').length;
+    const delibTurns = Math.max(session.deliberationTurnCount ?? 0, nonOracleTurns);
+    const validReflections = reflections.filter((r: any) => !r.isLoreMemory && typeof r.convergenceScore === 'number');
+    const avgConvergence =
+      validReflections.length > 0
+        ? validReflections.reduce((sum: number, r: any) => sum + r.convergenceScore, 0) / validReflections.length
+        : session.metrics?.avgConvergenceScore || 0;
+
     // Generate formatted Markdown transcript
     let markdown = `# Synthetica Research Report: ${session.topic}\n\n`;
     markdown += `**Session ID:** \`${session._id}\`  \n`;
-    markdown += `**Status:** \`${session.status}\` | **Total Turns:** ${turns.length} / ${session.maxTurns}  \n`;
-    markdown += `**Average Convergence:** ${(session.metrics.avgConvergenceScore * 100).toFixed(1)}%  \n`;
+    markdown += `**Status:** \`${session.status}\` | **Deliberation Turns:** ${delibTurns} / ${session.maxTurns} (${turns.length} total feed events)  \n`;
+    markdown += `**Average Convergence:** ${(avgConvergence * 100).toFixed(1)}%  \n`;
     markdown += `**Generated:** ${new Date().toISOString()}\n\n`;
 
     const resolveSpeakerName = (sender: string) => {
@@ -390,10 +412,35 @@ sessionRouter.get('/:id/export', async (req: Request, res: Response) => {
     });
     markdown += `\n`;
 
+    if (session.worldState && Object.keys(session.worldState).length > 0) {
+      markdown += `## Final World State\n\n\`\`\`json\n${JSON.stringify(session.worldState, null, 2)}\n\`\`\`\n\n`;
+    }
+
+    if (Array.isArray(session.consequenceLog) && session.consequenceLog.length > 0) {
+      markdown += `## Consequence Log\n\n`;
+      session.consequenceLog.forEach((c: any) => {
+        const actorName = resolveSpeakerName(c.actor ?? c.actorId ?? '');
+        const rawBanner = String(c.banner ?? c.summary ?? '')
+          .replace(/\bagent_a\b/g, session.agentConfig.agentA.name)
+          .replace(/\bagent_b\b/g, session.agentConfig.agentB.name);
+        markdown += `- **Turn #${Number(c.turnNumber ?? c.turnIndex ?? 0) + 1}** (**${actorName}** → \`${c.action}\`): ${rawBanner}\n`;
+      });
+      markdown += `\n`;
+    }
+
     markdown += `---\n\n## Dialogue Transcript\n\n`;
     turns.forEach((t) => {
       const name = resolveSpeakerName(t.sender);
-      markdown += `### Turn #${t.turnIndex + 1} — ${name}\n\n`;
+      const isWorldAction = t.action && !['NONE', 'SPEAK', 'STAY_SILENT'].includes(t.action.toUpperCase());
+      const actionTag = isWorldAction
+        ? ` | Action: \`${t.action}\` (${t.actionApplied ? 'APPLIED' : 'BLOCKED'})`
+        : t.isBluff
+          ? ' | `[UNEXECUTED BLUFF]`'
+          : '';
+      markdown += `### Turn #${t.turnIndex + 1} — ${name}${actionTag}\n\n`;
+      if (t.privateThought) {
+        markdown += `*Private Thought:* ${t.privateThought}\n\n`;
+      }
       markdown += `> ${t.message.replace(/\n/g, '\n> ')}\n\n`;
 
       if (t.retrievedMemories && t.retrievedMemories.length > 0) {

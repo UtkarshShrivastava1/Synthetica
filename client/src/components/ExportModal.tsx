@@ -32,9 +32,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const generateMarkdownReport = () => {
+    const nonOracleTurns = turns.filter((t) => t.sender !== 'oracle').length;
+    const delibTurns = Math.max(session.deliberationTurnCount ?? 0, nonOracleTurns);
+    const validReflections = reflections.filter((r) => typeof r.convergenceScore === 'number');
+    const avgConvergence =
+      validReflections.length > 0
+        ? validReflections.reduce((sum, r) => sum + r.convergenceScore, 0) / validReflections.length
+        : session.metrics?.avgConvergenceScore || 0;
+
     let md = `# Synthetica Emergence Report: ${session.topic}\n\n`;
-    md += `> **Status:** \`${session.status}\` | **Turns Recorded:** ${turns.length} / ${session.maxTurns}\n`;
-    md += `> **Average Convergence:** ${(session.metrics.avgConvergenceScore * 100).toFixed(1)}%\n`;
+    md += `> **Status:** \`${session.status}\` | **Deliberation Turns:** ${delibTurns} / ${session.maxTurns} (${turns.length} total feed events)\n`;
+    md += `> **Average Convergence:** ${(avgConvergence * 100).toFixed(1)}%\n`;
     md += `> **Generated on:** ${new Date().toLocaleString()}\n\n`;
 
     md += `## 1. Agent Identities & Core Worldviews\n\n`;
@@ -45,10 +53,35 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     });
     md += `\n`;
 
+    if (session.worldState && Object.keys(session.worldState).length > 0) {
+      md += `## Final World State\n\n\`\`\`json\n${JSON.stringify(session.worldState, null, 2)}\n\`\`\`\n\n`;
+    }
+
+    if (session.consequenceLog && session.consequenceLog.length > 0) {
+      md += `## Consequence Log\n\n`;
+      session.consequenceLog.forEach((c) => {
+        const actorName = resolveSpeakerName(c.actor);
+        const formattedBanner = c.banner
+          .replace(/\bagent_a\b/g, session.agentConfig.agentA.name)
+          .replace(/\bagent_b\b/g, session.agentConfig.agentB.name);
+        md += `- **Turn #${c.turnNumber + 1}** (**${actorName}** → \`${c.action}\`): ${formattedBanner}\n`;
+      });
+      md += `\n`;
+    }
+
     md += `---\n\n## 2. Complete Discourse Transcript\n\n`;
     turns.forEach((t) => {
       const name = resolveSpeakerName(t.sender);
-      md += `### [Turn #${t.turnIndex + 1}] ${name}\n\n`;
+      const isWorldAction = t.action && !['NONE', 'SPEAK', 'STAY_SILENT'].includes(t.action.toUpperCase());
+      const actionTag = isWorldAction
+        ? ` | Action: \`${t.action}\` (${t.actionApplied ? 'APPLIED' : 'BLOCKED'})`
+        : t.isBluff
+          ? ' | `[UNEXECUTED BLUFF]`'
+          : '';
+      md += `### [Turn #${t.turnIndex + 1}] ${name}${actionTag}\n\n`;
+      if (t.privateThought) {
+        md += `*Private Thought:* ${t.privateThought}\n\n`;
+      }
       md += `> ${t.message.replace(/\n/g, '\n> ')}\n\n`;
 
       if (t.retrievedMemories && t.retrievedMemories.length > 0) {

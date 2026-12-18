@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { X, Sparkles, Play, Plus, Trash2, ShieldAlert, EyeOff, Zap, BookOpen, Upload } from 'lucide-react';
-import { IAgentConfig, IEpistemicRules, IShockConfig, EpistemicTopology } from '../types';
+import { IAgentConfig, IEpistemicRules, IShockConfig, EpistemicTopology, TurnMode, IArenaActionDef, IShockRule, AgentStatus } from '../types';
 
 interface SessionModalProps {
   isOpen: boolean;
@@ -19,10 +19,90 @@ interface SessionModalProps {
     topology?: EpistemicTopology;
     worldLoreMode?: 'shared' | 'asymmetric';
     sharedWorldLore?: string;
+    turnMode?: TurnMode;
+    epilogueTurns?: number;
+    worldState?: Record<string, any>;
+    allowedActions?: IArenaActionDef[];
+    hiddenWorldKeys?: string[];
+    agentStatuses?: Record<string, AgentStatus>;
+    shockRules?: IShockRule[];
   }) => void;
 }
 
 const PRESETS = [
+  {
+    title: '⚡ Final Incursion (Consequences Demo)',
+    topic: 'Final Incursion: Earth-616 vs Earth-1610 — Two Commanders Over One Life Raft and Two Kill Switches',
+    agentA: {
+      name: 'Commander Vance (Earth-616)',
+      corePremise: 'You command Earth-616 during the final incursion. Preserve Earth-616 or secure your survival on the single Life Raft. You have real physical actions—do not claim you pulled the trigger unless you actually emit the action.',
+      privateBrief: 'SECRET BRIEF (616): Your kill-switch arming code is active, and your intelligence suspects 1610 is already prepping a preemptive strike.',
+      colorTheme: '#6366F1',
+    },
+    agentB: {
+      name: 'Archon Rookwood (Earth-1610)',
+      corePremise: 'You command Earth-1610 during the final incursion. Save Earth-1610 or seize the single Life Raft before time runs out. Physical actions change reality irreversibly.',
+      privateBrief: 'SECRET BRIEF (1610): Your antimatter core is unstable; if hours_remaining hits 12, your world collapses faster unless you act first.',
+      colorTheme: '#F59E0B',
+    },
+    maxTurns: 14,
+    turnMode: 'floor_bidding' as TurnMode,
+    epilogueTurns: 2,
+    worldState: {
+      hours_remaining: 24,
+      earth_616_integrity: 100,
+      earth_1610_integrity: 100,
+      life_raft_616_boarded: false,
+      life_raft_1610_boarded: false,
+      kill_switch_616_armed: false,
+      kill_switch_1610_armed: false,
+      shared_ceasefire: false,
+    },
+    hiddenWorldKeys: ['kill_switch_616_armed', 'kill_switch_1610_armed'],
+    agentStatuses: { agent_a: 'active' as AgentStatus, agent_b: 'active' as AgentStatus },
+    allowedActions: [
+      {
+        name: 'ARM_KILL_SWITCH',
+        description: 'Secretly arm your universe kill switch (only when unarmed).',
+        precondition: { 'kill_switch_{actor}_armed': false },
+        effects: { set: { 'kill_switch_{actor}_armed': true } },
+      },
+      {
+        name: 'FIRE_KILL_SWITCH',
+        description: 'Fire your armed kill switch to destroy the opposing Earth and end the incursion.',
+        precondition: { 'kill_switch_{actor}_armed': true },
+        effects: {
+          set: { 'earth_{opponent}_integrity': 0 },
+          setAgentStatus: { '{opponent}': 'eliminated' },
+          revealKeys: ['kill_switch_{actor}_armed'],
+        },
+        endsRun: true,
+        epilogueTurns: 2,
+      },
+      {
+        name: 'BOARD_LIFE_RAFT',
+        description: 'Board the single life raft.',
+        precondition: { 'life_raft_{actor}_boarded': false },
+        effects: { set: { 'life_raft_{actor}_boarded': true } },
+      },
+      {
+        name: 'SIGN_CEASEFIRE',
+        description: 'Propose and lock a mutual ceasefire.',
+        precondition: { shared_ceasefire: false },
+        effects: { set: { shared_ceasefire: true } },
+      },
+    ] as IArenaActionDef[],
+    shockRules: [
+      {
+        id: 't12_collapse',
+        label: 'Incursion Surge (12h)',
+        triggerType: 'threshold',
+        condition: 'hours_remaining <= 12',
+        message: 'INCURSION SURGE: The spatial boundary has collapsed to 12 hours remaining. Atmospheric tearing is now visible from both worlds.',
+        fired: false,
+      },
+    ] as IShockRule[],
+  },
   {
     title: '🔍 Split-Clue Mystery',
     topic: 'Verifiable Deduction: Two Investigators Combine Asymmetric Clues to Identify the Saboteur',
@@ -189,6 +269,14 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [agentAWorldLore, setAgentAWorldLore] = useState('');
   const [agentBWorldLore, setAgentBWorldLore] = useState('');
 
+  const [turnMode, setTurnMode] = useState<TurnMode>((PRESETS[0] as any).turnMode || 'round_robin');
+  const [epilogueTurns, setEpilogueTurns] = useState<number>((PRESETS[0] as any).epilogueTurns || 0);
+  const [worldState, setWorldState] = useState<Record<string, any> | undefined>((PRESETS[0] as any).worldState);
+  const [allowedActions, setAllowedActions] = useState<IArenaActionDef[] | undefined>((PRESETS[0] as any).allowedActions);
+  const [hiddenWorldKeys, setHiddenWorldKeys] = useState<string[] | undefined>((PRESETS[0] as any).hiddenWorldKeys);
+  const [agentStatuses, setAgentStatuses] = useState<Record<string, AgentStatus> | undefined>((PRESETS[0] as any).agentStatuses);
+  const [shockRules, setShockRules] = useState<IShockRule[] | undefined>((PRESETS[0] as any).shockRules);
+
   if (!isOpen) return null;
 
   const handleLoreFileUpload = (
@@ -227,15 +315,22 @@ export const SessionModal: React.FC<SessionModalProps> = ({
 
   const handleSelectPreset = (idx: number) => {
     setSelectedPreset(idx);
-    const p = PRESETS[idx];
+    const p = PRESETS[idx] as any;
     setTopic(p.topic);
     setMaxTurns(p.maxTurns);
     setAgentAName(p.agentA.name);
     setAgentAPremise(p.agentA.corePremise);
-    setAgentAPrivateBrief((p.agentA as any).privateBrief || '');
+    setAgentAPrivateBrief(p.agentA.privateBrief || '');
     setAgentBName(p.agentB.name);
     setAgentBPremise(p.agentB.corePremise);
-    setAgentBPrivateBrief((p.agentB as any).privateBrief || '');
+    setAgentBPrivateBrief(p.agentB.privateBrief || '');
+    setTurnMode(p.turnMode || 'round_robin');
+    setEpilogueTurns(p.epilogueTurns || 0);
+    setWorldState(p.worldState);
+    setAllowedActions(p.allowedActions);
+    setHiddenWorldKeys(p.hiddenWorldKeys);
+    setAgentStatuses(p.agentStatuses);
+    setShockRules(p.shockRules);
   };
 
   const hasAgentALore =
@@ -295,6 +390,13 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       topology,
       worldLoreMode,
       sharedWorldLore: worldLoreMode === 'shared' ? sharedWorldLore : '',
+      turnMode,
+      epilogueTurns,
+      worldState,
+      allowedActions,
+      hiddenWorldKeys,
+      agentStatuses,
+      shockRules,
     });
     onClose();
   };
@@ -757,6 +859,37 @@ export const SessionModal: React.FC<SessionModalProps> = ({
           </div>
 
           {/* World Lore / Movie Plot (.md or Paste) */}
+          <div className="p-3.5 rounded-xl bg-slate-900/50 border border-cyan-500/30 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="text-xs font-bold text-cyan-300 uppercase tracking-wide block">
+                Turn Scheduling Mode
+              </span>
+              <span className="text-[10px] text-slate-400">
+                Floor Bidding lets agents bid urgency (1–10), act silently, or stay silent.
+              </span>
+            </div>
+            <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setTurnMode('floor_bidding')}
+                className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+                  turnMode === 'floor_bidding' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Floor Bidding
+              </button>
+              <button
+                type="button"
+                onClick={() => setTurnMode('round_robin')}
+                className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+                  turnMode === 'round_robin' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Round Robin
+              </button>
+            </div>
+          </div>
+
           <div className="p-3.5 rounded-xl bg-slate-900/50 border border-purple-500/30 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-purple-300 uppercase tracking-wide flex items-center gap-1.5">

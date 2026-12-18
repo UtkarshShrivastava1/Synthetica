@@ -1,4 +1,44 @@
-export type SessionStatus = 'INITIALIZING' | 'RUNNING' | 'PAUSED' | 'CONVERGED' | 'EXHAUSTED' | 'FAILED';
+export type SessionStatus = 'INITIALIZING' | 'RUNNING' | 'PAUSED' | 'CONVERGED' | 'RESOLVED' | 'EXHAUSTED' | 'FAILED';
+export type TurnMode = 'round_robin' | 'floor_bidding';
+export type AgentStatus = 'active' | 'escaped' | 'eliminated';
+
+export interface IArenaActionDef {
+  name: string;
+  description: string;
+  allowedAgents?: string[];
+  precondition?: Record<string, any>;
+  effects: {
+    set?: Record<string, number | string | boolean>;
+    delta?: Record<string, number>;
+    setAgentStatus?: Record<string, AgentStatus>;
+    revealKeys?: string[];
+  };
+  isIrreversible?: boolean;
+  endsRun?: boolean;
+  epilogueTurns?: number;
+  consequenceTemplate?: string;
+}
+
+export interface IShockRule {
+  id: string;
+  label: string;
+  triggerType: 'interval' | 'threshold';
+  everyTurns?: number;
+  condition?: string;
+  message: string;
+  revealKeys?: string[];
+  fired?: boolean;
+}
+
+export interface IConsequenceEntry {
+  turnNumber: number;
+  actor: string;
+  action: string;
+  target?: string;
+  effectsApplied: Record<string, any>;
+  isBluff: boolean;
+  banner: string;
+}
 
 export interface IAgentConfig {
   id?: string;
@@ -37,7 +77,16 @@ export interface ISession {
   topic: string;
   maxTurns: number;
   currentTurn: number;
+  deliberationTurnCount?: number;
   status: SessionStatus;
+  turnMode?: TurnMode;
+  phase?: 'main' | 'epilogue';
+  worldState?: Record<string, number | string | boolean>;
+  allowedActions?: IArenaActionDef[];
+  hiddenWorldKeys?: string[];
+  agentStatuses?: Record<string, AgentStatus>;
+  shockRules?: IShockRule[];
+  consequenceLog?: IConsequenceEntry[];
   agentConfig: {
     agentA: IAgentConfig;
     agentB: IAgentConfig;
@@ -73,6 +122,16 @@ export interface IRawTurn {
   sender: string;
   recipient: string;
   message: string;
+  turnType?: 'dialogue' | 'consequence' | 'silence' | 'whisper' | 'oracle';
+  privateThought?: string;
+  intent?: 'SPEAK' | 'ACT_SILENTLY' | 'STAY_SILENT';
+  action?: string;
+  actionTarget?: string;
+  actionApplied?: boolean;
+  isBluff?: boolean;
+  isSilentAction?: boolean;
+  urgency?: number;
+  whisperTo?: string;
   source?: 'gemini' | 'fallback' | 'oracle';
   modelUsed?: string;
   retrievedMemories: IRetrievedMemory[];
