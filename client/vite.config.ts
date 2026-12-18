@@ -7,7 +7,14 @@ export default defineConfig({
   server: {
     port: 3000,
     host: true,
+    headers: {
+      'Cache-Control': 'no-store',
+    },
     proxy: {
+      '/socket.io': {
+        target: 'http://127.0.0.1:5000',
+        ws: true,
+      },
       '/api': {
         target: 'http://127.0.0.1:5000',
         changeOrigin: true,

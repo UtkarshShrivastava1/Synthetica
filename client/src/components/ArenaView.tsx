@@ -26,6 +26,11 @@ import {
   Pause,
   SkipForward,
   PlusCircle,
+  Download,
+  FileText,
+  History,
+  AlertOctagon,
+  Cpu,
 } from 'lucide-react';
 import { ISession, IRawTurn, IThinkingState, IAgentReflection } from '../types';
 import { FormattedMessage } from './FormattedMessage';
@@ -37,13 +42,19 @@ interface ArenaViewProps {
   reflections?: IAgentReflection[];
   thinkingState: IThinkingState | null;
   highlightedTurnIndex?: number | null;
+  isConnected?: boolean;
   onForkTurn?: (turnIndex: number, interventionMessage?: string) => void;
   onStart?: () => void;
   onPause?: () => void;
   onResume?: () => void;
   onStep?: () => void;
+  onAbort?: () => void;
   onOpenInterventionModal?: () => void;
   onExtendSession?: () => void;
+  onOpenExportModal?: () => void;
+  onOpenNewModal?: () => void;
+  onOpenHistoryModal?: () => void;
+  onOpenDossier?: () => void;
 }
 
 export const ArenaView: React.FC<ArenaViewProps> = ({
@@ -52,13 +63,19 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   reflections = [],
   thinkingState,
   highlightedTurnIndex,
+  isConnected = true,
   onForkTurn,
   onStart,
   onPause,
   onResume,
   onStep,
+  onAbort,
   onOpenInterventionModal,
   onExtendSession,
+  onOpenExportModal,
+  onOpenNewModal,
+  onOpenHistoryModal,
+  onOpenDossier,
 }) => {
   const [expandedMemories, setExpandedMemories] = useState<Record<number, boolean>>({});
   const [expandedThoughts, setExpandedThoughts] = useState<Record<number, boolean>>({});
@@ -207,10 +224,116 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
           : 'flex flex-col h-full bg-[#0B0F19]/95 border border-slate-800/90 rounded-2xl overflow-hidden shadow-2xl relative'
       }
     >
+      {/* Fullscreen Top Command Header */}
+      {isFullscreen && (
+        <div className="border-b border-slate-800/90 bg-[#090D16]/95 backdrop-blur-xl px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          {/* Left: Brand, Connection, Topic, Turn & Status */}
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2 pr-2 border-r border-slate-800">
+              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-600 to-cyan-500 flex items-center justify-center shadow-md shadow-indigo-500/20">
+                <Cpu className="w-4 h-4 text-white" />
+              </div>
+              <span className="text-xs font-extrabold tracking-tight text-white hidden sm:inline">
+                SYNTHETICA
+              </span>
+              <span
+                className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'}`}
+                title={isConnected ? 'Socket Connected' : 'Disconnected'}
+              />
+            </div>
+
+            {session && (
+              <>
+                <span
+                  className="text-xs font-semibold text-slate-200 truncate max-w-[220px] md:max-w-[380px]"
+                  title={session.topic}
+                >
+                  {session.topic}
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-[11px] font-mono text-indigo-300 shrink-0">
+                  Turn {session.deliberationTurnCount ?? session.currentTurn} / {session.maxTurns}
+                </span>
+                <span
+                  className={`uppercase text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                    session.status === 'RUNNING'
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 animate-pulse'
+                      : session.status === 'RESOLVED'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                      : session.status === 'CONVERGED'
+                      ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                      : session.status === 'PAUSED'
+                      ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                      : 'bg-slate-800 text-slate-300 border-slate-700'
+                  }`}
+                >
+                  {session.status}
+                </span>
+              </>
+            )}
+          </div>
+
+          {/* Right: Dossier, Export, History, New Session & Exit Fullscreen */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenDossier && (
+              <button
+                onClick={() => {
+                  setIsFullscreen(false);
+                  onOpenDossier();
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700/70 text-[11px] font-semibold transition-colors"
+                title="Open Agent Knowledge Dossier"
+              >
+                <FileText className="w-3.5 h-3.5 text-cyan-400" />
+                <span className="hidden md:inline">Agent Dossier</span>
+              </button>
+            )}
+            {onOpenExportModal && session && (
+              <button
+                onClick={onOpenExportModal}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700/70 text-[11px] font-semibold transition-colors"
+                title="Export Markdown / JSON Report"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="hidden sm:inline">Export</span>
+              </button>
+            )}
+            {onOpenHistoryModal && (
+              <button
+                onClick={onOpenHistoryModal}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700/70 text-[11px] font-semibold transition-colors"
+                title="Session History"
+              >
+                <History className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="hidden lg:inline">History</span>
+              </button>
+            )}
+            {onOpenNewModal && (
+              <button
+                onClick={onOpenNewModal}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600/80 hover:bg-indigo-500 text-white border border-indigo-500/50 text-[11px] font-semibold transition-colors"
+                title="Configure New Experiment"
+              >
+                <PlusCircle className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">New</span>
+              </button>
+            )}
+            <button
+              onClick={() => setIsFullscreen(false)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-[11px] font-semibold transition-colors"
+              title="Exit Fullscreen (Esc)"
+            >
+              <Minimize2 className="w-3.5 h-3.5 text-slate-300" />
+              <span>Exit</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Arena Sub-header & Toolbar */}
-      <div className="border-b border-slate-800/80 bg-slate-900/60 p-3 flex flex-wrap items-center justify-between gap-3">
-        {/* Agent Identity Tabs */}
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="border-b border-slate-800/80 bg-slate-900/60 p-3 flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Agent Identity Tabs */}
+          <div className="flex flex-wrap items-center gap-2">
           {councilRoster.map((ag, idx) => {
             const st = session?.agentStatuses?.[ag.id];
             return (
@@ -284,6 +407,156 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
           )}
         </div>
 
+        {/* Simulation & View Controls */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Fullscreen inline transport controls */}
+          {isFullscreen && session && (
+            <div className="flex flex-wrap items-center gap-1.5 pr-2 border-r border-slate-800">
+              {session.status === 'INITIALIZING' && onStart && (
+                <button
+                  onClick={onStart}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors"
+                >
+                  <Play className="w-3 h-3 fill-white" /> Start
+                </button>
+              )}
+              {session.status === 'RUNNING' && onPause && (
+                <button
+                  onClick={onPause}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold transition-colors"
+                >
+                  <Pause className="w-3 h-3 fill-white" /> Pause
+                </button>
+              )}
+              {session.status === 'PAUSED' && onResume && (
+                <button
+                  onClick={onResume}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors"
+                >
+                  <Play className="w-3 h-3 fill-white" /> Resume
+                </button>
+              )}
+              {(session.status === 'INITIALIZING' || session.status === 'PAUSED') && onStep && (
+                <button
+                  onClick={onStep}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold transition-colors"
+                >
+                  <SkipForward className="w-3 h-3 text-cyan-400" /> Step
+                </button>
+              )}
+              {onOpenInterventionModal && (
+                <button
+                  onClick={onOpenInterventionModal}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fuchsia-600/20 hover:bg-fuchsia-600/35 text-fuchsia-300 border border-fuchsia-500/40 text-[11px] font-bold transition-colors"
+                >
+                  <Sparkles className="w-3 h-3 text-fuchsia-400" /> Intervene
+                </button>
+              )}
+              {onExtendSession && (
+                <button
+                  onClick={onExtendSession}
+                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-semibold transition-colors"
+                >
+                  <PlusCircle className="w-3 h-3" /> +6
+                </button>
+              )}
+              {onAbort &&
+                session.status !== 'INITIALIZING' &&
+                session.status !== 'CONVERGED' &&
+                session.status !== 'RESOLVED' &&
+                session.status !== 'EXHAUSTED' &&
+                session.status !== 'FAILED' && (
+                  <button
+                    onClick={onAbort}
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-[11px] font-semibold transition-colors"
+                    title="Abort session"
+                  >
+                    <AlertOctagon className="w-3 h-3" />
+                  </button>
+                )}
+            </div>
+          )}
+
+          {/* Layout Mode Toggle: Thread vs Split */}
+          <div className="flex items-center bg-slate-950/80 rounded-lg p-0.5 border border-slate-800 text-[11px]">
+            <button
+              onClick={() => setLayoutMode('thread')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-all ${
+                layoutMode === 'thread'
+                  ? 'bg-indigo-600 text-white font-semibold shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+              title="Unified Stream View"
+            >
+              <ListFilter className="w-3 h-3" />
+              <span className="hidden sm:inline">Thread</span>
+            </button>
+            <button
+              onClick={() => setLayoutMode('split')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-all ${
+                layoutMode === 'split'
+                  ? 'bg-indigo-600 text-white font-semibold shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+              title="Dual-Column Split View"
+            >
+              <Columns2 className="w-3 h-3" />
+              <span className="hidden sm:inline">Split Arena</span>
+            </button>
+          </div>
+
+          {/* Toggle All Private Thoughts */}
+          <button
+            onClick={() => setShowAllThoughts((prev) => !prev)}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+              showAllThoughts
+                ? 'bg-purple-600/20 text-purple-300 border-purple-500/40'
+                : 'bg-slate-800/60 hover:bg-slate-700/60 text-slate-300 border-slate-700/50'
+            }`}
+            title="Show/Hide all agent private thoughts"
+          >
+            <Brain className="w-3 h-3 text-purple-400" />
+            <span className="hidden md:inline">Thoughts</span>
+          </button>
+
+          {/* Toggle All Vector Recall Cards */}
+          <button
+            onClick={toggleAllMemories}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800/60 hover:bg-slate-700/60 text-slate-300 border border-slate-700/50 text-[11px] font-medium transition-colors"
+            title="Expand/Collapse all vector memories"
+          >
+            <Database className="w-3 h-3 text-cyan-400" />
+            <span className="hidden md:inline">Vectors</span>
+          </button>
+
+          {/* Auto-Scroll Toggle */}
+          <button
+            onClick={() => setAutoScroll(!autoScroll)}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+              autoScroll
+                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                : 'bg-slate-800 text-slate-400 border-slate-700'
+            }`}
+            title={autoScroll ? 'Auto-scroll is ON' : 'Auto-scroll is LOCKED (free reading)'}
+          >
+            {autoScroll ? <Lock className="w-3 h-3 text-emerald-400" /> : <Unlock className="w-3 h-3" />}
+            <span className="hidden sm:inline">{autoScroll ? 'Auto-Scroll ON' : 'Scroll Locked'}</span>
+          </button>
+
+          {/* Fullscreen Mode Toggle (shown in normal mode; fullscreen has Exit in top command bar) */}
+          {!isFullscreen && (
+            <button
+              onClick={() => setIsFullscreen(true)}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors bg-slate-800/60 hover:bg-slate-700/60 text-slate-300 border-slate-700/50"
+              title="Fullscreen Chat Mode"
+            >
+              <Maximize2 className="w-3 h-3" />
+              <span className="hidden sm:inline">Fullscreen</span>
+            </button>
+          )}
+        </div>
+        </div>
+
         {/* Collapsible Visual World-State HUD */}
         {session?.worldState && Object.keys(session.worldState).length > 0 && (
           <div className="w-full pt-2 border-t border-slate-800/60">
@@ -352,154 +625,6 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                 })}
               </div>
             )}
-          </div>
-        )}
-
-        {/* View Controls & Auto-scroll Lock */}
-        <div className="flex items-center gap-2">
-          {/* Layout Mode Toggle: Thread vs Split */}
-          <div className="flex items-center bg-slate-950/80 rounded-lg p-0.5 border border-slate-800 text-[11px]">
-            <button
-              onClick={() => setLayoutMode('thread')}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-all ${
-                layoutMode === 'thread'
-                  ? 'bg-indigo-600 text-white font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="Unified Stream View"
-            >
-              <ListFilter className="w-3 h-3" />
-              <span className="hidden sm:inline">Thread</span>
-            </button>
-            <button
-              onClick={() => setLayoutMode('split')}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-all ${
-                layoutMode === 'split'
-                  ? 'bg-indigo-600 text-white font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="Dual-Column Split View"
-            >
-              <Columns2 className="w-3 h-3" />
-              <span className="hidden sm:inline">Split Arena</span>
-            </button>
-          </div>
-
-          {/* Toggle All Private Thoughts */}
-          <button
-            onClick={() => setShowAllThoughts((prev) => !prev)}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
-              showAllThoughts
-                ? 'bg-purple-600/20 text-purple-300 border-purple-500/40'
-                : 'bg-slate-800/60 hover:bg-slate-700/60 text-slate-300 border-slate-700/50'
-            }`}
-            title="Show/Hide all agent private thoughts"
-          >
-            <Brain className="w-3 h-3 text-purple-400" />
-            <span className="hidden md:inline">Thoughts</span>
-          </button>
-
-          {/* Toggle All Vector Recall Cards */}
-          <button
-            onClick={toggleAllMemories}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800/60 hover:bg-slate-700/60 text-slate-300 border border-slate-700/50 text-[11px] font-medium transition-colors"
-            title="Expand/Collapse all vector memories"
-          >
-            <Database className="w-3 h-3 text-cyan-400" />
-            <span className="hidden md:inline">Vectors</span>
-          </button>
-
-          {/* Auto-Scroll Toggle */}
-          <button
-            onClick={() => setAutoScroll(!autoScroll)}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
-              autoScroll
-                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                : 'bg-slate-800 text-slate-400 border-slate-700'
-            }`}
-            title={autoScroll ? 'Auto-scroll is ON' : 'Auto-scroll is LOCKED (free reading)'}
-          >
-            {autoScroll ? <Lock className="w-3 h-3 text-emerald-400" /> : <Unlock className="w-3 h-3" />}
-            <span className="hidden sm:inline">{autoScroll ? 'Auto-Scroll ON' : 'Scroll Locked'}</span>
-          </button>
-
-          {/* Fullscreen Mode Toggle */}
-          <button
-            onClick={() => setIsFullscreen(!isFullscreen)}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
-              isFullscreen
-                ? 'bg-indigo-600 text-white border-indigo-500'
-                : 'bg-slate-800/60 hover:bg-slate-700/60 text-slate-300 border-slate-700/50'
-            }`}
-            title={isFullscreen ? 'Exit Fullscreen (Esc)' : 'Fullscreen Chat Mode'}
-          >
-            {isFullscreen ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-            <span className="hidden sm:inline">{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
-          </button>
-        </div>
-
-        {/* Fullscreen Quick Action Bar (Start/Pause, Step, Intervene, Extend) */}
-        {isFullscreen && session && (
-          <div className="w-full flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
-            <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400">
-              <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-200">
-                Turn {session.currentTurn} / {session.maxTurns}
-              </span>
-              <span className="uppercase text-[10px] px-2 py-0.5 rounded bg-indigo-950/60 border border-indigo-500/30 text-indigo-300">
-                {session.status}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {session.status === 'INITIALIZING' && onStart && (
-                <button
-                  onClick={onStart}
-                  className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors"
-                >
-                  <Play className="w-3 h-3 fill-white" /> Start
-                </button>
-              )}
-              {session.status === 'RUNNING' && onPause && (
-                <button
-                  onClick={onPause}
-                  className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold transition-colors"
-                >
-                  <Pause className="w-3 h-3 fill-white" /> Pause
-                </button>
-              )}
-              {session.status === 'PAUSED' && onResume && (
-                <button
-                  onClick={onResume}
-                  className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors"
-                >
-                  <Play className="w-3 h-3 fill-white" /> Resume
-                </button>
-              )}
-              {(session.status === 'INITIALIZING' || session.status === 'PAUSED') && onStep && (
-                <button
-                  onClick={onStep}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold transition-colors"
-                >
-                  <SkipForward className="w-3 h-3 text-cyan-400" /> Step (+1)
-                </button>
-              )}
-              {onOpenInterventionModal && (
-                <button
-                  onClick={onOpenInterventionModal}
-                  className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-fuchsia-600/20 hover:bg-fuchsia-600/35 text-fuchsia-300 border border-fuchsia-500/40 text-[11px] font-bold transition-colors"
-                >
-                  <Sparkles className="w-3 h-3 text-fuchsia-400" /> Intervene
-                </button>
-              )}
-              {onExtendSession && (
-                <button
-                  onClick={onExtendSession}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-semibold transition-colors"
-                >
-                  <PlusCircle className="w-3 h-3" /> Extend (+6)
-                </button>
-              )}
-            </div>
           </div>
         )}
       </div>

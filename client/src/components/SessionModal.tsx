@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Sparkles, Play, Plus, Trash2, ShieldAlert, EyeOff, Zap, BookOpen, Upload } from 'lucide-react';
 import { IAgentConfig, IEpistemicRules, IShockConfig, EpistemicTopology, TurnMode, IArenaActionDef, IShockRule, AgentStatus } from '../types';
+import { WorldEngineEditor, WorldEngineSpec } from './WorldEngineEditor';
 
 interface SessionModalProps {
   isOpen: boolean;
@@ -889,6 +890,25 @@ export const SessionModal: React.FC<SessionModalProps> = ({
               </button>
             </div>
           </div>
+
+          <WorldEngineEditor
+            spec={{
+              worldState,
+              hiddenWorldKeys,
+              allowedActions,
+              shockRules,
+              agentStatuses,
+              epilogueTurns,
+            }}
+            onChange={(next: WorldEngineSpec) => {
+              setWorldState(next.worldState);
+              setHiddenWorldKeys(next.hiddenWorldKeys);
+              setAllowedActions(next.allowedActions);
+              setShockRules(next.shockRules);
+              setAgentStatuses(next.agentStatuses);
+              setEpilogueTurns(next.epilogueTurns ?? 0);
+            }}
+          />
 
           <div className="p-3.5 rounded-xl bg-slate-900/50 border border-purple-500/30 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">

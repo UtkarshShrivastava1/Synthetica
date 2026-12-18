@@ -93,6 +93,19 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  // Re-fetch initial session if socket connects after initial retry window expired
+  useEffect(() => {
+    if (!isConnected || activeSessionId) return;
+    fetch('/api/sessions')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.success && data?.data?.length > 0) {
+          setActiveSessionId(data.data[0]._id);
+        }
+      })
+      .catch(() => {});
+  }, [isConnected, activeSessionId]);
+
   const handleCreateSession = async (config: {
     topic: string;
     maxTurns: number;
@@ -206,13 +219,19 @@ export const App: React.FC = () => {
                   reflections={visibleReflections}
                   thinkingState={thinkingState}
                   highlightedTurnIndex={highlightedTurnIndex}
+                  isConnected={isConnected}
                   onForkTurn={handleForkSession}
                   onStart={startSession}
                   onPause={pauseSession}
                   onResume={resumeSession}
                   onStep={stepSession}
+                  onAbort={abortSession}
                   onOpenInterventionModal={() => setIsInterventionModalOpen(true)}
                   onExtendSession={handleExtendSession}
+                  onOpenExportModal={() => setIsExportModalOpen(true)}
+                  onOpenNewModal={() => setIsNewModalOpen(true)}
+                  onOpenHistoryModal={() => setIsHistoryModalOpen(true)}
+                  onOpenDossier={() => setActiveTab('knowledge')}
                 />
               </div>
 

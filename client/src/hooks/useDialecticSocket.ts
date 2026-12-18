@@ -2,7 +2,11 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { ISession, IRawTurn, IAgentReflection, IThinkingState, SessionStatus } from '../types';
 
-const SOCKET_SERVER_URL = (import.meta as any).env?.VITE_SOCKET_URL || 'http://127.0.0.1:5000';
+const SOCKET_SERVER_URL =
+  (import.meta as any).env?.DEV && typeof window !== 'undefined'
+    ? window.location.origin
+    : (import.meta as any).env?.VITE_SOCKET_URL ||
+      (typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:5000');
 
 export function useDialecticSocket(activeSessionId: string | null) {
   const socketRef = useRef<Socket | null>(null);
@@ -17,8 +21,8 @@ export function useDialecticSocket(activeSessionId: string | null) {
   // Initialize socket connection
   useEffect(() => {
     const socket = io(SOCKET_SERVER_URL, {
-      transports: ['websocket', 'polling'],
-      reconnectionAttempts: 10,
+      transports: ['polling', 'websocket'],
+      reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
     });
 
