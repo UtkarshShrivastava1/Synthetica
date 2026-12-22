@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { validateEmergentMechanic } from '../src/services/emergentMechanicValidator';
 
 test('LaTeX regex preserves escaped currency and matches real math', () => {
   const regex = /(\$\$[\s\S]*?\$\$|(?<!\\)\$(?!\$)(?:\\\$|[\s\S])*?(?<!\\)\$)/g;
@@ -116,4 +117,66 @@ test('Arena arbiter detects prose bluffs and applies FIRE_KILL_SWITCH determinis
   assert.equal(worldState.earth_1610_integrity, 0);
   assert.equal(agentStatuses.agent_b, 'eliminated');
   assert.equal(hiddenKeys.includes('kill_switch_616_armed'), false);
+});
+
+test('validateEmergentMechanic blocks god-modding & preset collisions', () => {
+  const existingWorldState = { hours_remaining: 16, earth_616_integrity: 100, earth_1610_integrity: 100 };
+  const existingActionNames = ['ARM_KILL_SWITCH', 'BOARD_LIFE_RAFT'];
+
+  // 1. Instant-win nuke must be blocked/stripped
+  const nukeRes = validateEmergentMechanic({
+    creatorId: 'agent_a',
+    creatorName: 'Reed Richards',
+    turn: 4,
+    verdict: 'nerfed',
+    costSummary: '-15 integrity',
+    arbiterNote: 'Balanced',
+    newVars: { hours_remaining: 99, bridge_charged: false },
+    actions: [
+      {
+        id: 'NUKE_ALL',
+        description: 'Zero enemy integrity',
+        endsRun: true,
+        effects: { set: { earth_1610_integrity: 0 } },
+      },
+    ],
+    existingWorldState,
+    existingActionNames,
+    currentEmergentVarCount: 0,
+    maxEmergentVarsTotal: 8,
+  });
+  assert.equal(nukeRes.valid, false);
+  assert.equal(Object.prototype.hasOwnProperty.call(nukeRes.sanitizedNewVars, 'hours_remaining'), false);
+
+  // 2. Collision guard + clamped add/delta + creator mapping
+  const validRes = validateEmergentMechanic({
+    creatorId: 'agent_a',
+    creatorName: 'Reed Richards',
+    turn: 5,
+    verdict: 'nerfed',
+    costSummary: '-15 earth_616_integrity',
+    arbiterNote: 'Added integrity drain',
+    hidden: true,
+    newVars: { bridge_616_charged: false },
+    actions: [
+      {
+        id: 'ARM_KILL_SWITCH',
+        description: 'Charge teleport bridge',
+        precondition: { bridge_616_charged: false },
+        effects: { set: { bridge_616_charged: true }, add: { earth_616_integrity: -50 } },
+        allowedAgents: 'creator',
+        endsRun: true,
+      },
+    ],
+    existingWorldState,
+    existingActionNames,
+    currentEmergentVarCount: 0,
+    maxEmergentVarsTotal: 8,
+  });
+  assert.equal(validRes.valid, true);
+  assert.notEqual(validRes.sanitizedActions[0].name, 'ARM_KILL_SWITCH');
+  assert.equal(validRes.sanitizedActions[0].endsRun, false);
+  assert.equal(validRes.sanitizedActions[0].effects.delta?.earth_616_integrity, -20);
+  assert.deepEqual(validRes.sanitizedActions[0].allowedAgents, ['agent_a']);
+  assert.equal(validRes.sanitizedActions[0].emergentMeta?.hidden, true);
 });

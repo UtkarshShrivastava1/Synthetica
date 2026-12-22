@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document } from 'mongoose';
+import { OracleChannelType } from './Session';
 
 export type AxiomStatus = 'active' | 'challenged' | 'deprecated';
 export type ReflectionVisibility = 'private' | 'shared' | 'public';
@@ -20,6 +21,9 @@ export interface IAgentReflection extends Document {
   isLoreMemory?: boolean;
   visibility?: ReflectionVisibility;
   knownBy?: string[];
+  channelType?: OracleChannelType;
+  oracleAudience?: 'all' | string[];
+  oracleSpeaker?: string;
   confidence?: number;
   supportCount?: number;
   contradictionCount?: number;
@@ -49,6 +53,9 @@ const AgentReflectionSchema = new Schema<IAgentReflection>(
     isLoreMemory: { type: Boolean, default: false },
     visibility: { type: String, enum: ['private', 'shared', 'public'], default: 'private' },
     knownBy: { type: [String], default: [] },
+    channelType: { type: String, enum: ['VERIFIED_ALLY', 'NEUTRAL_TELEMETRY', 'UNKNOWN_SIGNAL', 'HOSTILE_BROADCAST'] },
+    oracleAudience: { type: Schema.Types.Mixed, default: 'all' },
+    oracleSpeaker: { type: String, default: '' },
     confidence: { type: Number, min: 0.0, max: 1.0, default: 0.6 },
     supportCount: { type: Number, default: 0 },
     contradictionCount: { type: Number, default: 0 },

@@ -34,7 +34,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const generateMarkdownReport = () => {
     const nonOracleTurns = turns.filter((t) => t.sender !== 'oracle').length;
     const delibTurns = Math.max(session.deliberationTurnCount ?? 0, nonOracleTurns);
-    const validReflections = reflections.filter((r) => typeof r.convergenceScore === 'number');
+    const validReflections = reflections.filter(
+      (r) => r.agentId !== 'oracle' && typeof r.convergenceScore === 'number'
+    );
     const avgConvergence =
       validReflections.length > 0
         ? validReflections.reduce((sum, r) => sum + r.convergenceScore, 0) / validReflections.length
@@ -67,6 +69,50 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         md += `- **Turn #${c.turnNumber + 1}** (**${actorName}** → \`${c.action}\`): ${formattedBanner}\n`;
       });
       md += `\n`;
+    }
+
+    const forgedActions = (session.allowedActions || []).filter((a) => a.emergentMeta);
+    const rejectedTurns = turns.filter((t) => t.turnType === 'emergent_rejected');
+    if (forgedActions.length > 0 || rejectedTurns.length > 0) {
+      md += `## Emergent Mechanics Forged\n\n`;
+      forgedActions.forEach((a) => {
+        const em = a.emergentMeta!;
+        md += `- **Turn #${em.turn + 1}** (**${em.createdByName}** — \`${a.name}\`, verdict: \`${em.verdict}\`${em.hidden ? ', hidden' : ''}): ${a.description} *(Cost: ${em.costSummary}; Arbiter: ${em.arbiterNote})*\n`;
+      });
+      rejectedTurns.forEach((t) => {
+        md += `- **Turn #${t.turnIndex + 1}** (*Rejected*): ${t.message}\n`;
+      });
+      md += `\n`;
+    }
+
+    if (session.storyAnalysis) {
+      const sa = session.storyAnalysis;
+      md += `## Story Summary: ${sa.title}\n\n`;
+      md += `> **Outcome:** ${sa.outcomeLabel}  \n`;
+      md += `> **Emergence Rating:** ${sa.metrics?.emergenceScoreLabel || 'N/A'}\n\n`;
+      md += `${sa.storyMarkdown}\n\n`;
+      md += `## Emergent Analytics\n\n`;
+      if (sa.seededVsEmergent?.seededElements?.length) {
+        md += `### Seeded (Given)\n`;
+        sa.seededVsEmergent.seededElements.forEach((item) => {
+          md += `- ${item}\n`;
+        });
+        md += `\n`;
+      }
+      if (sa.seededVsEmergent?.emergentElements?.length) {
+        md += `### Genuinely Emergent\n`;
+        sa.seededVsEmergent.emergentElements.forEach((item) => {
+          md += `- ${item}\n`;
+        });
+        md += `\n`;
+      }
+      if (sa.seededVsEmergent?.bugOrLoopAnomalies?.length) {
+        md += `### Detected Anomalies & Loop Bugs\n`;
+        sa.seededVsEmergent.bugOrLoopAnomalies.forEach((item) => {
+          md += `- ⚠️ ${item}\n`;
+        });
+        md += `\n`;
+      }
     }
 
     md += `---\n\n## 2. Complete Discourse Transcript\n\n`;

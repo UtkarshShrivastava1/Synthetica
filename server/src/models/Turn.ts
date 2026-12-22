@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document } from 'mongoose';
+import { OracleChannelType } from './Session';
 
 export interface IRetrievedMemory {
   reflectionId: string;
@@ -12,7 +13,7 @@ export interface IRawTurn extends Document {
   sender: string;
   recipient: string;
   message: string;
-  turnType?: 'dialogue' | 'consequence' | 'silence' | 'whisper' | 'oracle';
+  turnType?: 'dialogue' | 'consequence' | 'silence' | 'whisper' | 'oracle' | 'emergent_forged' | 'emergent_rejected';
   privateThought?: string;
   intent?: 'SPEAK' | 'ACT_SILENTLY' | 'STAY_SILENT';
   action?: string;
@@ -22,6 +23,9 @@ export interface IRawTurn extends Document {
   isSilentAction?: boolean;
   urgency?: number;
   whisperTo?: string;
+  channelType?: OracleChannelType;
+  oracleAudience?: 'all' | string[];
+  oracleSpeaker?: string;
   source?: 'gemini' | 'fallback' | 'oracle';
   modelUsed?: string;
   retrievedMemories: IRetrievedMemory[];
@@ -41,7 +45,7 @@ const RawTurnSchema = new Schema<IRawTurn>(
     sender: { type: String, required: true },
     recipient: { type: String, required: true },
     message: { type: String, required: true },
-    turnType: { type: String, enum: ['dialogue', 'consequence', 'silence', 'whisper', 'oracle'], default: 'dialogue' },
+    turnType: { type: String, enum: ['dialogue', 'consequence', 'silence', 'whisper', 'oracle', 'emergent_forged', 'emergent_rejected'], default: 'dialogue' },
     privateThought: { type: String, default: '' },
     intent: { type: String, enum: ['SPEAK', 'ACT_SILENTLY', 'STAY_SILENT'] },
     action: { type: String, default: '' },
@@ -51,6 +55,9 @@ const RawTurnSchema = new Schema<IRawTurn>(
     isSilentAction: { type: Boolean, default: false },
     urgency: { type: Number },
     whisperTo: { type: String, default: '' },
+    channelType: { type: String, enum: ['VERIFIED_ALLY', 'NEUTRAL_TELEMETRY', 'UNKNOWN_SIGNAL', 'HOSTILE_BROADCAST'] },
+    oracleAudience: { type: Schema.Types.Mixed, default: 'all' },
+    oracleSpeaker: { type: String, default: '' },
     source: { type: String, enum: ['gemini', 'fallback', 'oracle'], default: 'gemini' },
     modelUsed: { type: String, default: '' },
     retrievedMemories: { type: [RetrievedMemorySchema], default: [] },

@@ -10,6 +10,7 @@ interface SessionControlsProps {
   onResume: () => void;
   onStep: () => void;
   onAbort: () => void;
+  onFreshRestart?: () => void;
   currentScrubTurn: number;
   onScrubChange: (turn: number) => void;
 }
@@ -22,6 +23,7 @@ export const SessionControls: React.FC<SessionControlsProps> = ({
   onResume,
   onStep,
   onAbort,
+  onFreshRestart,
   currentScrubTurn,
   onScrubChange,
 }) => {
@@ -129,7 +131,17 @@ export const SessionControls: React.FC<SessionControlsProps> = ({
           </button>
         )}
 
-        {isEnded && (
+        {isEnded && onFreshRestart && (
+          <button
+            onClick={onFreshRestart}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white font-semibold text-xs transition-all shadow-md shadow-indigo-600/30"
+            title="Clone this exact setup into a fresh session at Turn 0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Fresh Restart (Exact Setup)</span>
+          </button>
+        )}
+        {isEnded && !onFreshRestart && (
           <button
             onClick={onStart}
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-all shadow-md shadow-indigo-600/30"

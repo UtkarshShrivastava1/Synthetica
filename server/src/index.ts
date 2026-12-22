@@ -7,6 +7,7 @@ import { Server as SocketIOServer } from 'socket.io';
 import { sessionRouter } from './routes/sessionRoutes';
 import { spatialRouter } from './routes/spatialRoutes';
 import { worldRouter } from './routes/worldRoutes';
+import { presetRouter } from './routes/presetRoutes';
 import { registerDialecticSockets } from './sockets/dialecticHandler';
 import { AiWorkerClient } from './services/aiWorkerClient';
 import { WorldEngine } from './services/worldEngine';
@@ -50,6 +51,7 @@ app.get('/api/health', async (_req, res) => {
 app.use('/api/sessions', sessionRouter);
 app.use('/api/spatial', spatialRouter);
 app.use('/api/worlds', worldRouter);
+app.use('/api/presets', presetRouter);
 
 // Socket.IO Setup
 const io = new SocketIOServer(server, {
@@ -61,6 +63,7 @@ const io = new SocketIOServer(server, {
 
 registerDialecticSockets(io);
 WorldEngine.attachIO(io);
+app.set('io', io);
 
 // Connect to MongoDB
 async function startServer() {

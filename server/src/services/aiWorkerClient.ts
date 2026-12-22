@@ -4,7 +4,7 @@ const AI_WORKER_URL = process.env.AI_WORKER_URL || 'http://localhost:8000';
 
 const client = axios.create({
   baseURL: AI_WORKER_URL,
-  timeout: 30000,
+  timeout: 90000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -118,6 +118,7 @@ export class AiWorkerClient {
     recent_turns?: IRecentTurnPayload[];
     whispers?: Array<{ from: string; text: string; turnIndex: number }>;
     consecutive_speaks?: number;
+    emergent_enabled?: boolean;
   }): Promise<{ intent: 'SPEAK' | 'ACT_SILENTLY' | 'STAY_SILENT'; urgency: number; reason: string }> {
     try {
       const response = await client.post<{
@@ -158,6 +159,8 @@ export class AiWorkerClient {
       allowedActions?: Array<Record<string, any>>;
       whispers?: Array<{ from: string; text: string; turnIndex: number }>;
       hasActions?: boolean;
+      emergentEnabled?: boolean;
+      emergentRemaining?: number;
     }
   ): Promise<{
     response: string;
@@ -165,6 +168,7 @@ export class AiWorkerClient {
     action?: string | null;
     target?: string | null;
     whisper?: { to: string; text: string } | null;
+    action_proposal?: Record<string, any> | null;
     source: 'gemini' | 'fallback';
     modelUsed: string;
   }> {
@@ -175,6 +179,7 @@ export class AiWorkerClient {
         action?: string | null;
         target?: string | null;
         whisper?: { to: string; text: string } | null;
+        action_proposal?: Record<string, any> | null;
         source?: 'gemini' | 'fallback';
         modelUsed?: string;
       }>('/api/deliberate', {
@@ -195,6 +200,8 @@ export class AiWorkerClient {
         allowed_actions: options?.allowedActions,
         whispers: options?.whispers,
         has_actions: options?.hasActions,
+        emergent_enabled: Boolean(options?.emergentEnabled),
+        emergent_remaining: Number(options?.emergentRemaining ?? 0),
       });
       return {
         response: response.data.response,
@@ -202,6 +209,7 @@ export class AiWorkerClient {
         action: response.data.action ?? null,
         target: response.data.target ?? null,
         whisper: response.data.whisper ?? null,
+        action_proposal: response.data.action_proposal ?? null,
         source: response.data.source || 'gemini',
         modelUsed: response.data.modelUsed || '',
       };
@@ -320,6 +328,51 @@ export class AiWorkerClient {
 
   static async cognitionRespond(payload: Record<string, any>): Promise<any> {
     const res = await client.post('/api/cognition/respond', payload);
+    return res.data;
+  }
+
+  static async analyzeSession(payload: Record<string, any>): Promise<any> {
+    const res = await client.post('/api/cognition/session-analysis', payload);
+    return res.data;
+  }
+
+  static async generateScenario(payload: { prompt: string; numAgents?: number; maxTurns?: number }): Promise<any> {
+    const res = await client.post('/api/cognition/generate-scenario', payload);
+    return res.data;
+  }
+
+  static async generateLore(payload: {
+    prompt: string;
+    mode?: 'shared' | 'asymmetric';
+    topic?: string;
+    agentAName?: string;
+    agentBName?: string;
+  }): Promise<any> {
+    const res = await client.post('/api/cognition/generate-lore', payload);
+    return res.data;
+  }
+
+  static async getModelConfig(): Promise<any> {
+    const res = await client.get('/api/cognition/model-config');
+    return res.data;
+  }
+
+  static async setModelConfig(defaultModel: string): Promise<any> {
+    const res = await client.post('/api/cognition/model-config', { defaultModel });
+    return res.data;
+  }
+
+  static async validateMechanic(payload: {
+    scenarioTitle: string;
+    scenarioPremise: string;
+    proposingAgent: { id: string; name: string; persona: string; role: string };
+    currentWorldState: Record<string, any>;
+    existingActionIds: string[];
+    hiddenWorldKeys: string[];
+    proposal: Record<string, any>;
+    recentTranscript: Array<{ sender: string; message: string }>;
+  }): Promise<any> {
+    const res = await client.post('/api/cognition/validate-mechanic', payload);
     return res.data;
   }
 }

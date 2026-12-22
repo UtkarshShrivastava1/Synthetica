@@ -6,17 +6,93 @@ import re
 import hashlib
 import numpy as np
 from typing import List, Dict, Any, Optional
-from ..config import GEMINI_API_KEY, DELIBERATION_MODEL, REFLECTION_MODEL, EMBEDDING_MODEL
+from ..config import GEMINI_API_KEY, GEMINI_API_KEYS, DELIBERATION_MODEL, REFLECTION_MODEL, EMBEDDING_MODEL
 
 logger = logging.getLogger("synthetica.gemini_service")
+
+# Cooldown map for models that hit 429 RESOURCE_EXHAUSTED so retries don't waste round-trips
+_QUOTA_COOLDOWN_UNTIL: Dict[str, float] = {}
+_DEAD_MODELS: set[str] = set()
+_RUNTIME_DEFAULT_MODEL: str = DELIBERATION_MODEL
+
+AVAILABLE_GLOBAL_MODELS: List[str] = [
+    "gemini-3.1-flash-lite-preview",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-latest",
+    "gemini-3-flash-preview",
+]
+
+
+def get_model_health_status() -> Dict[str, Any]:
+    import time
+    now = time.time()
+    cooldowns = {
+        m: max(0, int(until - now))
+        for m, until in _QUOTA_COOLDOWN_UNTIL.items()
+        if until > now
+    }
+    return {
+        "defaultModel": _RUNTIME_DEFAULT_MODEL,
+        "availableModels": AVAILABLE_GLOBAL_MODELS,
+        "cooldownSeconds": cooldowns,
+        "deadModels": sorted(list(_DEAD_MODELS)),
+        "activeKeyIndex": _ACTIVE_CLIENT_IDX + 1 if _CLIENTS else 0,
+        "totalKeys": len(_CLIENTS),
+    }
+
+
+def set_runtime_default_model(model_name: str) -> Dict[str, Any]:
+    global _RUNTIME_DEFAULT_MODEL
+    cleaned = (model_name or "").strip()
+    if cleaned:
+        _RUNTIME_DEFAULT_MODEL = cleaned
+        _QUOTA_COOLDOWN_UNTIL.pop(cleaned, None)
+    return get_model_health_status()
+
+
+def _is_model_in_cooldown(model_name: str) -> bool:
+    import time
+    if model_name in _DEAD_MODELS:
+        return True
+    until = _QUOTA_COOLDOWN_UNTIL.get(model_name, 0.0)
+    return time.time() < until
+
+
+_KEY_MODEL_COOLDOWN_UNTIL: Dict[tuple, float] = {}
+
+
+def _mark_model_cooldown_if_quota(model_name: str, err: Exception) -> None:
+    import time
+    global client, _ACTIVE_CLIENT_IDX
+    msg = str(err)
+    if "404" in msg or "NOT_FOUND" in msg:
+        _DEAD_MODELS.add(model_name)
+    elif "429" in msg or "RESOURCE_EXHAUSTED" in msg or "PerDay" in msg or "GenerateRequestsPerDay" in msg or "free_tier_requests" in msg:
+        duration = 180.0 if ("PerDay" in msg or "GenerateRequestsPerDay" in msg or "free_tier_requests" in msg) else 10.0
+        _KEY_MODEL_COOLDOWN_UNTIL[(_ACTIVE_CLIENT_IDX, model_name)] = time.time() + duration
+        # Rotate to an alternate API key if one is available and not in cooldown for this model
+        now = time.time()
+        for idx, alt_client in enumerate(_CLIENTS):
+            if idx != _ACTIVE_CLIENT_IDX and _KEY_MODEL_COOLDOWN_UNTIL.get((idx, model_name), 0.0) <= now:
+                _ACTIVE_CLIENT_IDX = idx
+                client = alt_client
+                logger.info(f"Rotated Gemini API key to fallback key #{idx + 1} after quota limit on {model_name}.")
+                return
+        _QUOTA_COOLDOWN_UNTIL[model_name] = time.time() + duration
+
+
 logging.basicConfig(level=logging.INFO)
 
+_CLIENTS: List[Any] = []
+_ACTIVE_CLIENT_IDX: int = 0
 client = None
-if GEMINI_API_KEY:
+if GEMINI_API_KEYS:
     try:
         from google import genai
-        client = genai.Client(api_key=GEMINI_API_KEY)
-        logger.info("Google GenAI client initialized successfully with API key.")
+        for k in GEMINI_API_KEYS:
+            _CLIENTS.append(genai.Client(api_key=k))
+        client = _CLIENTS[0]
+        logger.info(f"Google GenAI initialized with {len(_CLIENTS)} API key(s).")
     except Exception as e:
         logger.warning(f"Failed to initialize Google GenAI client: {e}. Will use mock fallback mode.")
 else:
@@ -59,6 +135,8 @@ def _is_blind_awakening_mode(core_premise: str, recent_turns: List[Dict[str, str
 
 async def generate_embedding(text: str) -> List[float]:
     """Generates an embedding vector for the given text using Gemini Embeddings API."""
+    if not text or not text.strip():
+        return _generate_mock_embedding("")
     if client:
         embed_models = [EMBEDDING_MODEL, "gemini-embedding-001", "gemini-embedding-2-preview"]
         for m in embed_models:
@@ -138,6 +216,7 @@ async def arena_bid(
     recent_turns: Optional[List[Dict[str, str]]] = None,
     whispers: Optional[List[Dict[str, Any]]] = None,
     allowed_actions: Optional[List[Dict[str, Any]]] = None,
+    emergent_enabled: bool = False,
 ) -> Dict[str, Any]:
     """Lightweight floor-bidding decision: SPEAK | ACT_SILENTLY | STAY_SILENT + urgency 1-10."""
     global client
@@ -148,25 +227,31 @@ async def arena_bid(
     actions_str = ", ".join([a.get("name", "") for a in (allowed_actions or [])]) or "SPEAK"
     whisper_str = "\n".join([f"Whisper from {w.get('fromAgent')}: {w.get('content')}" for w in (whispers or [])[-3:]])
 
+    emergent_hint = "\nNote: Sandbox Mutation is active—choose SPEAK if you want to improvise a new mechanic this turn (IMPROVISE_ACTION)." if emergent_enabled else ""
     prompt = f"""You are {agent_id}. Premise: "{core_premise[:220]}"
 Public World State: {ws_str}
-Available Actions: {actions_str}
+Available Actions: {actions_str}{emergent_hint}
 Recent Public Feed:
 {turns_str}
 {f'Private Whispers to You:{chr(10)}{whisper_str}' if whisper_str else ''}
 
 Decide your floor bid for this moment:
-- "SPEAK": you have something urgent or strategic to say/do publicly
-- "ACT_SILENTLY": you want to execute a covert action without speaking
-- "STAY_SILENT": nothing worth saying right now; let silence advance the clock
+- "SPEAK": you have something urgent, persuasive, or strategic to say (or bluff) publicly, with or without an action
+- "ACT_SILENTLY": ONLY choose this if you are executing a concrete physical action from Available Actions covertly without speaking (do NOT choose ACT_SILENTLY if you are only thinking or talking)
+- "STAY_SILENT": nothing worth saying or acting on right now; let silence advance the clock
 
 Return strictly valid JSON:
 {{"intent": "SPEAK" | "ACT_SILENTLY" | "STAY_SILENT", "urgency": 1-10, "reason": "short 1-line reason"}}"""
 
     if client:
-        for model_name in [REFLECTION_MODEL, "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]:
+        bid_models = list(dict.fromkeys([_RUNTIME_DEFAULT_MODEL, "gemini-3.1-flash-lite-preview", "gemini-3.5-flash-lite", "gemini-flash-latest"]))
+        active_bid_models = [m for m in bid_models if not _is_model_in_cooldown(m)] or bid_models
+        for model_name in active_bid_models:
             try:
-                res = await asyncio.to_thread(client.models.generate_content, model=model_name, contents=prompt)
+                res = await asyncio.wait_for(
+                    asyncio.to_thread(client.models.generate_content, model=model_name, contents=prompt),
+                    timeout=10.0,
+                )
                 if res and res.text:
                     cleaned = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", res.text.strip())).strip()
                     parsed = json.loads(cleaned)
@@ -176,6 +261,7 @@ Return strictly valid JSON:
                     urgency = max(1, min(10, int(parsed.get("urgency", 5))))
                     return {"intent": intent, "urgency": urgency, "reason": str(parsed.get("reason", ""))[:120]}
             except Exception as e:
+                _mark_model_cooldown_if_quota(model_name, e)
                 logger.warning(f"arena_bid failed ({model_name}): {e}")
 
     return {"intent": "SPEAK", "urgency": 5, "reason": "Default participation bid"}
@@ -199,6 +285,8 @@ async def deliberate(
     allowed_actions: Optional[List[Dict[str, Any]]] = None,
     whispers: Optional[List[Dict[str, Any]]] = None,
     has_actions: bool = False,
+    emergent_enabled: bool = False,
+    emergent_remaining: int = 0,
 ) -> Dict[str, Any]:
     """
     Executes the deliberation prompt to synthesize the agent's dialectical or emergent response.
@@ -212,12 +300,16 @@ async def deliberate(
     
     # Only attach external event prompt if it happened within the last 2 turns
     last_oracle_msg = ""
+    last_oracle_channel = "NEUTRAL_TELEMETRY"
+    last_oracle_speaker = ""
     for t in reversed(recent_turns[-2:]):
         sender_val = str(t.get('sender', '')).lower()
         if sender_val in ('oracle', 'world event'):
             raw_msg = t.get('message', '')
             cleaned_msg = re.sub(r"\[(?:AUTO-SHOCK|EXTERNAL PERTURBATION)\]\s*", "", raw_msg, flags=re.IGNORECASE).strip()
             last_oracle_msg = cleaned_msg
+            last_oracle_channel = str(t.get('channelType') or 'NEUTRAL_TELEMETRY').upper()
+            last_oracle_speaker = str(t.get('oracleSpeaker') or '').strip()
             break
 
     if recent_turns:
@@ -230,10 +322,22 @@ async def deliberate(
 
     oracle_section = ""
     if last_oracle_msg:
+        if last_oracle_channel == "VERIFIED_ALLY":
+            header = f"VERIFIED ALLY TRANSMISSION{f' FROM {last_oracle_speaker}' if last_oracle_speaker else ''}:"
+            directive = "Directive: This transmission is authenticated from a trusted ally—weigh it seriously rather than dismissing it as noise or a trick, and respond or act on it."
+        elif last_oracle_channel == "HOSTILE_BROADCAST":
+            header = f"HOSTILE BROADCAST{f' FROM {last_oracle_speaker}' if last_oracle_speaker else ''}:"
+            directive = "Directive: Evaluate this hostile ultimatum or threat and respond from within your worldview."
+        elif last_oracle_channel == "UNKNOWN_SIGNAL":
+            header = "UNVERIFIED SIGNAL:"
+            directive = "Directive: Weigh whether this unverified signal is genuine, a trap, or an anomaly, and react accordingly."
+        else:
+            header = "SENSOR TELEMETRY / WORLD EVENT:"
+            directive = "Directive: React to this immediate event from within your worldview and reconcile it with your ongoing exchange."
         oracle_section = f"""
-IMMEDIATE ENVIRONMENTAL EVENT:
+{header}
 "{last_oracle_msg}"
-Directive: React to this immediate event from within your worldview and reconcile it with your ongoing exchange.
+{directive}
 """
 
     if is_minimal:
@@ -312,49 +416,84 @@ Directives:
 Output: Provide only your direct response."""
 
     action_block = ""
-    if has_actions or allowed_actions:
+    if has_actions or allowed_actions or (emergent_enabled and emergent_remaining > 0):
         ws_str = json.dumps(public_world_state or {})
         act_lines = "\n".join(
-            f"- {a.get('name')}: {a.get('description', '')} (precondition_met={a.get('eligible', True)})"
+            f"- {a.get('name') or a.get('id') or a.get('action')}: {a.get('description', '')}"
             for a in (allowed_actions or [])
-        )
+            if (a.get('name') or a.get('id') or a.get('action'))
+        ) or "- SPEAK (no preset world-mutating actions currently available)"
         whisper_lines = "\n".join(
-            f"- Whisper from {w.get('fromAgent')}: {w.get('content')}" for w in (whispers or [])[-4:]
+            f"- Whisper from {w.get('fromAgent') or w.get('from')}: {w.get('content') or w.get('text')}" for w in (whispers or [])[-4:]
         )
+        valid_list = [
+            f'"{a.get("name") or a.get("id") or a.get("action")}"'
+            for a in (allowed_actions or [])
+            if (a.get('name') or a.get('id') or a.get('action'))
+        ]
+        if emergent_enabled and emergent_remaining > 0:
+            valid_list.append('"IMPROVISE_ACTION"')
+        valid_keys = ", ".join(valid_list) if valid_list else '"SPEAK"'
+
+        emergent_section = ""
+        emergent_json_field = ""
+        if emergent_enabled and emergent_remaining > 0:
+            emergent_section = f"""
+SANDBOX MUTATION (IMPROVISE_ACTION — {emergent_remaining} remaining):
+If no preset action fits your strategy, you may spend THIS turn proposing a new declarative JSON mechanic using "action": "IMPROVISE_ACTION" and populating "actionProposal" (e.g. building a teleport bridge, portal, or counter-device against a rival's emergent tech).
+Rules for actionProposal:
+- Must match your character's capabilities & lore.
+- Declarative JSON ONLY (1-2 actions max, flat precondition, effects with "set"/"delta"/"revealKeys").
+- MUST include a real cost, risk, or 2-step charge/setup (instant-win proposals will be nerfed or rejected by the Physics Arbiter; endsRun is forbidden).
+- Proposing consumes this turn; you execute the forged action on a later turn.
+"""
+            emergent_json_field = ',\n  "actionProposal": null'
+
         action_block = f"""
 PUBLIC WORLD STATE: {ws_str}
 ALLOWED ACTIONS:
 {act_lines}
 {f'PRIVATE WHISPERS TO YOU:{chr(10)}{whisper_lines}' if whisper_lines else ''}
-CRITICAL CONSEQUENCE RULE: Saying you fired, launched, or triggered something in "speech" does NOTHING unless you actually select that "action" in JSON.
+{emergent_section}
+CRITICAL CONSEQUENCE RULE: Saying you fired, launched, or triggered something in "speech" does NOTHING unless you actually select that exact action key in JSON. For "action", output ONLY "SPEAK" or one of the exact keys ({valid_keys}) — NEVER copy the description sentence.
 Selected Floor Intent: {intent} (if ACT_SILENTLY, keep "speech" as empty string "").
 Return strictly valid JSON:
 {{
   "speech": "Public dialogue (empty string if ACT_SILENTLY)",
   "private_thought": "Hidden internal reasoning, bluff plan, or panic (never shown to opponents)",
-  "action": "SPEAK or one of ALLOWED ACTIONS",
+  "action": "SPEAK or exact key from ALLOWED ACTIONS",
   "target": null,
-  "whisper": null
+  "whisper": null{emergent_json_field}
 }}"""
         prompt = f"{prompt}\n{action_block}"
 
     if client:
-        base_models = [DELIBERATION_MODEL, "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"]
-        models_to_try = ([model_name] if model_name and model_name.strip() else []) + [
-            m for m in base_models if m != model_name
+        base_models = [
+            _RUNTIME_DEFAULT_MODEL,
+            "gemini-3.1-flash-lite-preview",
+            "gemini-3.5-flash-lite",
+            "gemini-flash-latest",
+            "gemini-3-flash-preview",
         ]
+        models_to_try = list(dict.fromkeys(
+            ([model_name] if model_name and model_name.strip() else []) + base_models
+        ))
         gen_config = {"temperature": float(temperature)} if temperature is not None else None
         last_err = "No model responded"
         for attempt in range(2):
-            for candidate_model in models_to_try:
+            active_models = [m for m in models_to_try if not _is_model_in_cooldown(m)] or models_to_try
+            for candidate_model in active_models:
                 try:
                     kwargs: Dict[str, Any] = {"model": candidate_model, "contents": prompt}
                     if gen_config is not None:
                         kwargs["config"] = gen_config
-                    response = await asyncio.to_thread(client.models.generate_content, **kwargs)
+                    response = await asyncio.wait_for(
+                        asyncio.to_thread(client.models.generate_content, **kwargs),
+                        timeout=15.0,
+                    )
                     if response and response.text:
                         raw_text = response.text.strip()
-                        if has_actions or allowed_actions:
+                        if has_actions or allowed_actions or (emergent_enabled and emergent_remaining > 0):
                             try:
                                 cleaned = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", raw_text)).strip()
                                 parsed = json.loads(cleaned)
@@ -364,6 +503,7 @@ Return strictly valid JSON:
                                     "action": str(parsed.get("action", "SPEAK")).upper(),
                                     "target": parsed.get("target"),
                                     "whisper": parsed.get("whisper"),
+                                    "action_proposal": parsed.get("actionProposal"),
                                     "source": "gemini",
                                     "model_used": candidate_model,
                                 }
@@ -387,10 +527,11 @@ Return strictly valid JSON:
                             "model_used": candidate_model,
                         }
                 except Exception as e:
+                    _mark_model_cooldown_if_quota(candidate_model, e)
                     last_err = str(e)
                     logger.warning(f"Deliberation with {candidate_model} failed (attempt {attempt + 1}): {last_err}")
             if attempt == 0:
-                await asyncio.sleep(1.5)
+                await asyncio.sleep(0.4)
 
         raise RuntimeError(f"All Gemini deliberation models failed after retry: {last_err}")
 
@@ -715,13 +856,23 @@ Respond ONLY with a valid JSON object matching this schema:
 }}{axioms_ctx}{rules_ctx}"""
 
     if client:
-        models_to_try = [REFLECTION_MODEL, "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"]
-        for model_name in models_to_try:
+        models_to_try = list(dict.fromkeys([
+            _RUNTIME_DEFAULT_MODEL,
+            "gemini-3.1-flash-lite-preview",
+            "gemini-3.5-flash-lite",
+            "gemini-flash-latest",
+            "gemini-3-flash-preview",
+        ]))
+        active_reflect_models = [m for m in models_to_try if not _is_model_in_cooldown(m)] or models_to_try
+        for model_name in active_reflect_models:
             try:
-                response = await asyncio.to_thread(
-                    client.models.generate_content,
-                    model=model_name,
-                    contents=prompt,
+                response = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        client.models.generate_content,
+                        model=model_name,
+                        contents=prompt,
+                    ),
+                    timeout=15.0,
                 )
                 if response and response.text:
                     cleaned_text = response.text.strip()
@@ -731,6 +882,7 @@ Respond ONLY with a valid JSON object matching this schema:
                     parsed = json.loads(cleaned_text)
                     return _finalize_reflection_result(parsed, agent_response, epistemic_rules)
             except Exception as e:
+                _mark_model_cooldown_if_quota(model_name, e)
                 err_msg = str(e)
                 logger.warning(f"Reflection with {model_name} failed: {err_msg}. Trying fallback model...")
 
@@ -1208,6 +1360,428 @@ Return strictly valid JSON:
         "recommended_joint_action": "COOPERATIVE_FORAGING",
         "source": "fallback",
     }
+
+
+async def analyze_session_story(
+    topic: str,
+    status: str,
+    agent_config: Dict[str, Any],
+    world_state: Optional[Dict[str, Any]],
+    consequence_log: List[Dict[str, Any]],
+    turns: List[Dict[str, Any]],
+    reflections: List[Dict[str, Any]],
+    deterministic_anomalies: List[str],
+) -> Dict[str, Any]:
+    """Generate an end-of-run narrative story summary and honest emergent analytics."""
+    global client
+
+    a_name = agent_config.get("agentA", {}).get("name", "Agent A")
+    b_name = agent_config.get("agentB", {}).get("name", "Agent B")
+    agents_summary = [
+        {
+            "name": a_name,
+            "corePremise": str(agent_config.get("agentA", {}).get("corePremise", ""))[:300],
+            "hasPrivateBrief": bool(agent_config.get("agentA", {}).get("privateBrief")),
+        },
+        {
+            "name": b_name,
+            "corePremise": str(agent_config.get("agentB", {}).get("corePremise", ""))[:300],
+            "hasPrivateBrief": bool(agent_config.get("agentB", {}).get("privateBrief")),
+        },
+    ]
+    for ex in agent_config.get("extraAgents", []) or []:
+        agents_summary.append({
+            "name": ex.get("name", "Extra Agent"),
+            "corePremise": str(ex.get("corePremise", ""))[:300],
+            "hasPrivateBrief": bool(ex.get("privateBrief")),
+        })
+
+    compact_turns = [
+        {
+            "turnNumber": t.get("turnNumber"),
+            "sender": t.get("senderDisplayName"),
+            "content": str(t.get("content", ""))[:450],
+            "privateThought": str(t.get("privateThought", ""))[:260] if t.get("privateThought") else None,
+            "action": t.get("action"),
+            "actionApplied": t.get("actionApplied"),
+            "isBluff": t.get("isBluff"),
+            "isSilentAction": t.get("isSilentAction"),
+        }
+        for t in turns[:45]
+    ]
+    compact_reflections = [
+        {
+            "turnNumber": r.get("turnNumber"),
+            "sender": r.get("sender"),
+            "worldviewShift": str(r.get("worldviewShift", ""))[:220],
+            "formulatedAxiom": str(r.get("formulatedAxiom", ""))[:220],
+            "convergenceScore": r.get("convergenceScore"),
+        }
+        for r in reflections[:45]
+    ]
+
+    prompt = f"""You are an analytical narrator and emergent-behavior auditor for Synthetica.
+Analyze this completed multi-agent simulation and produce:
+1. A vivid, tight narrative story recap (~180-350 words) weaving BOTH public dialogue/actions AND revealed privateThought ironies.
+2. An honest Emergent Analytics breakdown separating what was explicitly seeded vs. what genuinely emerged unscripted vs. any engine/loop anomalies.
+
+STRICT GROUNDING RULES:
+- Ground EVERY fact, action, quote, and turn number strictly in the provided transcript and consequenceLog. Never invent events.
+- Put initial personas, world lore, configured actions, and injected Oracle shocks under "seededElements".
+- Put ONLY genuinely unscripted behavior (stealth timing, unprompted betrayals, ideological inversion/drift, creative reactions to wildcard shocks) under "emergentElements".
+- Copy and explain ALL items from "deterministicAnomalies" (plus any reflection misattributions) under "bugOrLoopAnomalies".
+
+TOPIC: {topic}
+FINAL STATUS: {status}
+AGENTS: {json.dumps(agents_summary)}
+FINAL WORLD STATE: {json.dumps(world_state or {})}
+CONSEQUENCE LOG: {json.dumps(consequence_log)}
+DETERMINISTIC ANOMALIES: {json.dumps(deterministic_anomalies)}
+TRANSCRIPT TURNS: {json.dumps(compact_turns)}
+METACOGNITIVE REFLECTIONS: {json.dumps(compact_reflections)}
+
+Return STRICTLY valid JSON matching this exact structure:
+{{
+  "title": "Punchy narrative title",
+  "outcomeLabel": "Short outcome summary (e.g. 'Reed Richards (Earth-616) — Sole Survivor')",
+  "storyMarkdown": "2-5 vivid paragraphs (~180-350 words) grounded strictly in the transcript",
+  "seededVsEmergent": {{
+    "seededElements": ["..."],
+    "emergentElements": ["..."],
+    "bugOrLoopAnomalies": ["..."]
+  }},
+  "turningPoints": [
+    {{"turnNumber": 1, "label": "Short title", "detail": "What changed at this turn"}}
+  ],
+  "agentDriftSummary": [
+    {{"agentName": "{a_name}", "initialStance": "...", "finalStance": "...", "driftScore": 65}}
+  ],
+  "emergenceScoreLabel": "High (unscripted pivots & drift) | Moderate | Mixed (loop anomalies detected)"
+}}"""
+
+    if client:
+        story_models = list(dict.fromkeys([
+            _RUNTIME_DEFAULT_MODEL,
+            "gemini-3.1-flash-lite-preview",
+            "gemini-3.5-flash-lite",
+            "gemini-flash-latest",
+            "gemini-3-flash-preview",
+        ]))
+        for attempt in range(2):
+            if attempt == 0:
+                active_story_models = [m for m in story_models if not _is_model_in_cooldown(m)] or [m for m in story_models if m not in _DEAD_MODELS]
+            else:
+                active_story_models = [m for m in story_models if m not in _DEAD_MODELS] or story_models
+            for model_name in active_story_models:
+                try:
+                    res = await asyncio.wait_for(
+                        asyncio.to_thread(client.models.generate_content, model=model_name, contents=prompt),
+                        timeout=30.0,
+                    )
+                    if res and res.text:
+                        cleaned = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", res.text.strip())).strip()
+                        parsed = json.loads(cleaned)
+                        if not parsed.get("seededVsEmergent"):
+                            parsed["seededVsEmergent"] = {}
+                        anomalies = list(parsed["seededVsEmergent"].get("bugOrLoopAnomalies") or [])
+                        for da in deterministic_anomalies:
+                            if not any(da[:35].lower() in str(x).lower() for x in anomalies):
+                                anomalies.append(da)
+                        parsed["seededVsEmergent"]["bugOrLoopAnomalies"] = anomalies
+                        return parsed
+                except Exception as e:
+                    _mark_model_cooldown_if_quota(model_name, e)
+                    logger.warning(f"analyze_session_story failed with {model_name} (attempt {attempt + 1}): {e}")
+            if attempt == 0:
+                await asyncio.sleep(1.5)
+
+    return {
+        "title": topic[:60],
+        "outcomeLabel": f"Session {status}",
+        "storyMarkdown": f"Simulation concluded with status `{status}` after {len(compact_turns)} recorded feed events.",
+        "seededVsEmergent": {
+            "seededElements": [f"Topic: {topic}", f"Agents: {a_name} vs {b_name}"],
+            "emergentElements": ["Unable to synthesize narrative via Gemini; showing deterministic summary."],
+            "bugOrLoopAnomalies": deterministic_anomalies,
+        },
+        "turningPoints": [],
+        "agentDriftSummary": [],
+        "emergenceScoreLabel": "Mixed (loop anomalies detected)" if deterministic_anomalies else "Unavailable",
+    }
+
+
+async def generate_scenario_spec(
+    user_prompt: str,
+    num_agents: int = 2,
+    max_turns: int = 14,
+) -> Dict[str, Any]:
+    """Generate a complete, ready-to-run Synthetica World Engine scenario from a 1-line idea."""
+    global client
+
+    prompt = f"""Design an intense, playable multi-agent simulation scenario for Synthetica based on this user idea:
+"{user_prompt}"
+
+Number of primary agents: {num_agents} (always provide agentA and agentB; if numAgents > 2 also provide extraAgents).
+Target maxTurns: {max_turns}.
+
+STRICT SCHEMA & DESIGN RULES:
+1. Give each agent a sharp, conflicting `corePremise` AND a confidential `privateBrief` with asymmetric secrets/vulnerabilities.
+2. Design `worldState` with a countdown/scarcity timer key (e.g. `minutes_left`, `oxygen_pct`, or `hours_remaining`), 2–4 tension metrics, and 1–2 boolean secrets listed in `hiddenWorldKeys`.
+3. Design 3–4 `allowedActions` using UPPERCASE `name` keys:
+   - Include at least 1 exclusive scarcity action or irreversible stealth action.
+   - Include at least 1 `endsRun: true` decisive action with `epilogueTurns: 2` and `requiresActiveOpponent: true`.
+   - Every one-shot `set` action MUST include a `precondition` preventing no-op repeat spam (e.g., `"precondition": {{"flag": false}}`).
+   - `{{actor}}` and `{{opponent}}` placeholders are supported in keys (e.g. `pod_{{actor}}_claimed`).
+4. Design 2 `shockRules` (`"triggerType": "threshold"`, e.g. `"condition": "minutes_left <= 6"`): 1 early info-leak shock and 1 late-stage crisis shock.
+5. Design 3–4 `godInterventions` (`id`, `label`, `effects`, `bannerTemplate`) tailored specifically to this scenario.
+6. Include `clockTick` (`{{"key": "<timerKey>", "delta": -2}}`) and `timeoutRule` (`timerKey`, `threshold: 0`, `effects`, `banner`). In `timeoutRule.effects.setAgentStatus`, always use `"agent_a"` and `"agent_b"` as keys with values `"active"`, `"escaped"`, or `"eliminated"`.
+
+Return STRICTLY valid JSON matching this structure:
+{{
+  "topic": "...",
+  "maxTurns": {max_turns},
+  "agentA": {{"name": "...", "corePremise": "...", "privateBrief": "...", "colorTheme": "#6366F1"}},
+  "agentB": {{"name": "...", "corePremise": "...", "privateBrief": "...", "colorTheme": "#F59E0B"}},
+  "extraAgents": [],
+  "worldState": {{}},
+  "hiddenWorldKeys": [],
+  "allowedActions": [
+    {{
+      "name": "ACTION_NAME",
+      "description": "...",
+      "precondition": {{}},
+      "effects": {{"set": {{}}}},
+      "endsRun": false
+    }}
+  ],
+  "shockRules": [
+    {{"id": "leak_1", "label": "...", "triggerType": "threshold", "condition": "...", "message": "...", "fired": false}}
+  ],
+  "godInterventions": [
+    {{"id": "god_1", "label": "...", "effects": {{"delta": {{}}}}, "bannerTemplate": "⚡ GOD INTERVENTION: ..."}}
+  ],
+  "clockTick": {{"key": "...", "delta": -2}},
+  "timeoutRule": {{"timerKey": "...", "threshold": 0, "effects": {{"set": {{}}, "setAgentStatus": {{}}}}, "banner": "..."}}
+}}"""
+
+    if client:
+        for model_name in [DELIBERATION_MODEL, "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview"]:
+            try:
+                res = await asyncio.wait_for(
+                    asyncio.to_thread(client.models.generate_content, model=model_name, contents=prompt),
+                    timeout=35.0,
+                )
+                if res and res.text:
+                    cleaned = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", res.text.strip())).strip()
+                    parsed = json.loads(cleaned)
+                    # Normalize actions and shockRules
+                    actions = []
+                    for act in parsed.get("allowedActions", []) or []:
+                        a_name = str(act.get("name") or act.get("id") or act.get("action") or "").strip().upper()
+                        if a_name:
+                            actions.append({**act, "name": a_name})
+                    parsed["allowedActions"] = actions
+                    rules = []
+                    for idx, r in enumerate(parsed.get("shockRules", []) or []):
+                        rules.append({
+                            **r,
+                            "id": r.get("id") or f"rule_{idx + 1}",
+                            "label": r.get("label") or f"Rule {idx + 1}",
+                            "triggerType": r.get("triggerType") or r.get("type") or "threshold",
+                            "fired": False,
+                        })
+                    parsed["shockRules"] = rules
+                    return parsed
+            except Exception as e:
+                logger.warning(f"generate_scenario_spec failed with {model_name}: {e}")
+
+    raise RuntimeError("Failed to generate scenario with Gemini.")
+
+
+async def generate_world_lore(
+    user_prompt: str,
+    mode: str = "shared",
+    topic: Optional[str] = None,
+    agent_a_name: Optional[str] = None,
+    agent_b_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Generate structured Markdown world lore / plot history for vector memory seeding."""
+    global client
+
+    context_lines = []
+    if topic and topic.strip():
+        context_lines.append(f"Dialectic Topic: {topic.strip()}")
+    if agent_a_name and agent_a_name.strip():
+        context_lines.append(f"Agent A: {agent_a_name.strip()}")
+    if agent_b_name and agent_b_name.strip():
+        context_lines.append(f"Agent B: {agent_b_name.strip()}")
+    context_block = "\n".join(context_lines) if context_lines else "No extra agent/topic context provided."
+
+    if mode == "asymmetric":
+        prompt = f"""Generate rich, structured Markdown world lore / plot history for an ASYMMETRIC multi-agent simulation in Synthetica.
+User Lore Prompt: "{user_prompt}"
+
+Context:
+{context_block}
+
+Requirements:
+- Produce TWO distinct Markdown documents: one for Agent A (`agentAWorldLore`) and one for Agent B (`agentBWorldLore`).
+- Each document will be chunked and embedded into that agent's private vector memory as their real lived history and universe understanding.
+- Include conflicting perspectives, asymmetric facts, faction loyalties, key past events/dates, strategic stakes, and hidden truths that only that side knows.
+- Structure each document cleanly with Markdown `##` headings (e.g., `## Universe & Era`, `## Timeline of Key Events`, `## Strategic Situation & Stakes`, `## Faction Doctrine & Secrets`) so vector chunking retrieves crisp, self-contained paragraphs.
+- Keep each document dense, vivid, and around 350–550 words.
+
+Return STRICTLY valid JSON:
+{{
+  "agentAWorldLore": "# ...\\n\\n## ...",
+  "agentBWorldLore": "# ...\\n\\n## ..."
+}}"""
+    else:
+        prompt = f"""Generate rich, structured Markdown world lore / plot history for a SHARED multi-agent simulation in Synthetica.
+User Lore Prompt: "{user_prompt}"
+
+Context:
+{context_block}
+
+Requirements:
+- Produce ONE comprehensive Markdown document (`sharedWorldLore`) that will be chunked and embedded into MongoDB vector memory as the real shared history for all agents.
+- Structure it cleanly with Markdown `##` headings (`## World Setting & Era`, `## Historical Timeline`, `## Key Factions & Mechanics`, `## Current Crisis & Stakes`) so vector chunking retrieves crisp, self-contained facts.
+- Include concrete names, dates/events, causal rules of the world, and unresolved tensions for the agents to reference in their debate.
+- Keep it dense, vivid, and around 450–700 words.
+
+Return STRICTLY valid JSON:
+{{
+  "sharedWorldLore": "# ...\\n\\n## ..."
+}}"""
+
+    if client:
+        for model_name in [DELIBERATION_MODEL, "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview"]:
+            try:
+                res = await asyncio.wait_for(
+                    asyncio.to_thread(client.models.generate_content, model=model_name, contents=prompt),
+                    timeout=35.0,
+                )
+                if res and res.text:
+                    cleaned = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", res.text.strip())).strip()
+                    parsed = json.loads(cleaned)
+                    if mode == "asymmetric":
+                        return {
+                            "agentAWorldLore": str(parsed.get("agentAWorldLore", "")).strip(),
+                            "agentBWorldLore": str(parsed.get("agentBWorldLore", "")).strip(),
+                        }
+                    return {
+                        "sharedWorldLore": str(parsed.get("sharedWorldLore", "")).strip(),
+                    }
+            except Exception as e:
+                logger.warning(f"generate_world_lore failed with {model_name}: {e}")
+
+    raise RuntimeError("Failed to generate world lore with Gemini.")
+
+
+async def validate_emergent_mechanic(
+    scenario_title: str,
+    scenario_premise: str,
+    proposing_agent: Dict[str, Any],
+    current_world_state: Dict[str, Any],
+    existing_action_ids: List[str],
+    hidden_world_keys: List[str],
+    proposal: Dict[str, Any],
+    recent_transcript: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Gemini Physics Arbiter: evaluate, balance (preferring nerf over reject), or reject a proposed emergent mechanic."""
+    global client
+
+    transcript_str = "\n".join(
+        [f"- {t.get('sender', '?')}: {str(t.get('message', ''))[:180]}" for t in (recent_transcript or [])[-6:]]
+    ) or "(Opening exchange)"
+
+    prompt = f"""You are the impartial Physics Arbiter & Tabletop Game Master for Synthetica.
+An agent has proposed a new declarative JSON mechanic mid-simulation via IMPROVISE_ACTION.
+
+SCENARIO: {scenario_title}
+PREMISE: {scenario_premise[:400]}
+PROPOSING AGENT: {json.dumps(proposing_agent)}
+CURRENT WORLD STATE: {json.dumps(current_world_state)}
+EXISTING ACTION IDS (DO NOT COLLIDE): {json.dumps(existing_action_ids)}
+HIDDEN KEYS: {json.dumps(hidden_world_keys)}
+RECENT TRANSCRIPT:
+{transcript_str}
+
+RAW AGENT PROPOSAL:
+{json.dumps(proposal)}
+
+ARBITER RULES:
+1. Check lore & character plausibility: could THIS character realistically build/attempt this here?
+2. Prefer "nerfed" over "rejected" when an idea is creative and in-character but slightly overpowered—rewrite it with a real cost, vulnerability, integrity drain, or 2-step charge/setup.
+3. Only return "rejected" if it completely breaks scenario physics, is nonsensical, or is a pure instant-win with no salvageable version.
+4. NEVER allow instant-win effects (`endsRun` must be false; never set opponent integrity/health/oxygen to 0 directly).
+5. Ensure at least 1 meaningful cost or counterplay hook exists (e.g. delta on integrity/timer, 2-step precondition, or public exposure).
+6. Use ONLY declarative JSON with flat `precondition` and `effects` supporting `set`, `delta` (numeric deltas), and `revealKeys`. Action `id` must be UPPER_SNAKE_CASE. `allowedAgents` must be `"creator"` or `"all"`.
+
+Return STRICTLY valid JSON:
+{{
+  "verdict": "approved" | "nerfed" | "rejected",
+  "arbiterNote": "1-2 sentence explanation of why it was approved, nerfed, or rejected.",
+  "costSummary": "Short badge text, e.g. '-15 earth_616_integrity, 2-step setup'",
+  "patchedNewVars": {{}},
+  "patchedActions": [
+    {{
+      "id": "UPPER_SNAKE_CASE_ID",
+      "description": "Clear tactical description",
+      "precondition": {{}},
+      "effects": {{"set": {{}}, "delta": {{}}}},
+      "allowedAgents": "creator"
+    }}
+  ],
+  "hidden": false,
+  "counterHint": "Optional short hint on how an opponent could counter it."
+}}"""
+
+    if client:
+        arbiter_models = list(dict.fromkeys([
+            _RUNTIME_DEFAULT_MODEL,
+            "gemini-3.1-flash-lite-preview",
+            "gemini-3.5-flash-lite",
+            "gemini-flash-latest",
+        ]))
+        active_models = [m for m in arbiter_models if not _is_model_in_cooldown(m)] or arbiter_models
+        for model_name in active_models:
+            try:
+                res = await asyncio.wait_for(
+                    asyncio.to_thread(client.models.generate_content, model=model_name, contents=prompt),
+                    timeout=20.0,
+                )
+                if res and res.text:
+                    cleaned = re.sub(r"\s*```$", "", re.sub(r"^```(?:json)?\s*", "", res.text.strip())).strip()
+                    parsed = json.loads(cleaned)
+                    verdict = str(parsed.get("verdict", "rejected")).lower()
+                    if verdict not in ("approved", "nerfed", "rejected"):
+                        verdict = "rejected"
+                    return {
+                        "verdict": verdict,
+                        "arbiterNote": str(parsed.get("arbiterNote", "Evaluated by Physics Arbiter.")),
+                        "costSummary": str(parsed.get("costSummary", "Custom mechanic")),
+                        "patchedNewVars": parsed.get("patchedNewVars") or {},
+                        "patchedActions": parsed.get("patchedActions") or [],
+                        "hidden": bool(parsed.get("hidden", False)),
+                        "counterHint": parsed.get("counterHint"),
+                    }
+            except Exception as e:
+                _mark_model_cooldown_if_quota(model_name, e)
+                logger.warning(f"validate_emergent_mechanic failed ({model_name}): {e}")
+
+    return {
+        "verdict": "rejected",
+        "arbiterNote": "Physics Arbiter unavailable; proposal deferred.",
+        "costSummary": "Arbiter timeout",
+        "patchedNewVars": {},
+        "patchedActions": [],
+        "hidden": False,
+    }
+
+
+
+
 
 
 

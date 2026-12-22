@@ -63,6 +63,24 @@ export function evaluatePrecondition(
     for (const [rawKey, expected] of Object.entries(requires)) {
       const key = resolveTemplateKey(rawKey, actorId, opponentId, worldState);
       const actual = worldState[key];
+      if (expected && typeof expected === 'object' && 'operator' in expected && 'value' in expected) {
+        const op = String(expected.operator).toLowerCase();
+        const val = expected.value;
+        let pass = false;
+        if (op === 'gte' || op === '>=') pass = Number(actual) >= Number(val);
+        else if (op === 'lte' || op === '<=') pass = Number(actual) <= Number(val);
+        else if (op === 'gt' || op === '>') pass = Number(actual) > Number(val);
+        else if (op === 'lt' || op === '<') pass = Number(actual) < Number(val);
+        else if (op === 'ne' || op === '!=') pass = actual !== val;
+        else pass = actual === val;
+        if (!pass) {
+          return {
+            ok: false,
+            reason: `Precondition "${key} ${op} ${String(val)}" failed (actual: ${String(actual)})`,
+          };
+        }
+        continue;
+      }
       if (actual !== expected) {
         return {
           ok: false,
@@ -150,6 +168,30 @@ export interface ActionExecutionResult {
   summaryText: string;
 }
 
+export function checkActiveOpponentGuard(
+  actionDef: IArenaActionDef,
+  opponentId: string,
+  agentStatuses: Record<string, AgentStatus>
+): { ok: boolean; reason?: string } {
+  const actionName = String(actionDef.name || (actionDef as any).id || '').toUpperCase();
+  const needsOpponent =
+    actionDef.requiresActiveOpponent === true ||
+    (actionDef.requiresActiveOpponent !== false &&
+      (Boolean(actionDef.endsRun) ||
+        Boolean(actionDef.effects?.setAgentStatus?.['{opponent}']) ||
+        actionName.includes('KILL_SWITCH')));
+  if (!needsOpponent) return { ok: true };
+
+  const oppStatus = agentStatuses[opponentId];
+  if (oppStatus === 'eliminated' || oppStatus === 'escaped') {
+    return {
+      ok: false,
+      reason: `Action ${actionName || 'ACTION'} blocked: no active opponent remains (${opponentId} is ${oppStatus}).`,
+    };
+  }
+  return { ok: true };
+}
+
 /**
  * Deterministically applies an `IArenaActionDef` to `worldState`, `agentStatuses`, and `hiddenWorldKeys`.
  * Mutates `worldState` and `agentStatuses` in place (caller persists to MongoDB).
@@ -161,8 +203,64 @@ export function applyActionEffects(
   worldState: Record<string, any>,
   agentStatuses: Record<string, AgentStatus>,
   hiddenWorldKeys: string[],
-  targetAgentId?: string
+  targetAgentId?: string,
+  currentDelibTurn?: number
 ): ActionExecutionResult {
+  if (actionDef.used === true) {
+    return {
+      applied: false,
+      reason: `Action ${actionDef.name} was already used (one-shot)`,
+      changes: [],
+      statusChanges: {},
+      revealedKeys: [],
+      endsRun: false,
+      summaryText: `Action ${actionDef.name} blocked: already used`,
+    };
+  }
+  if (
+    typeof actionDef.expiresAtDelibTurn === 'number' &&
+    typeof currentDelibTurn === 'number' &&
+    currentDelibTurn >= actionDef.expiresAtDelibTurn
+  ) {
+    return {
+      applied: false,
+      reason: `Action ${actionDef.name} has expired`,
+      changes: [],
+      statusChanges: {},
+      revealedKeys: [],
+      endsRun: false,
+      summaryText: `Action ${actionDef.name} blocked: opportunity expired`,
+    };
+  }
+  if (
+    Array.isArray(actionDef.allowedAgents) &&
+    actionDef.allowedAgents.length > 0 &&
+    !actionDef.allowedAgents.includes('all') &&
+    !actionDef.allowedAgents.includes(actorId)
+  ) {
+    return {
+      applied: false,
+      reason: `Action ${actionDef.name} is not permitted for ${actorId}`,
+      changes: [],
+      statusChanges: {},
+      revealedKeys: [],
+      endsRun: false,
+      summaryText: `Action ${actionDef.name} blocked: not available to this agent`,
+    };
+  }
+  const oppCheck = checkActiveOpponentGuard(actionDef, opponentId, agentStatuses);
+  if (!oppCheck.ok) {
+    return {
+      applied: false,
+      reason: oppCheck.reason,
+      changes: [],
+      statusChanges: {},
+      revealedKeys: [],
+      endsRun: false,
+      summaryText: oppCheck.reason || `Action ${actionDef.name} blocked`,
+    };
+  }
+
   const precheck = evaluatePrecondition(actionDef.precondition, worldState, actorId, opponentId);
   if (!precheck.ok) {
     return {
@@ -242,13 +340,14 @@ export function applyActionEffects(
     }
   }
 
+  const actionName = actionDef.name || (actionDef as any).id || (actionDef as any).action || 'ACTION';
   const changeParts = changes.map((c) => `${c.key}: ${String(c.from)} → ${String(c.to)}`);
   const statusParts = Object.entries(statusChanges).map(([k, v]) => `${k} → ${v}`);
   const detailParts = [...changeParts, ...statusParts];
   const summaryText =
     detailParts.length > 0
-      ? `${actionDef.name} executed (${detailParts.join(', ')})`
-      : `${actionDef.name} executed`;
+      ? `${actionName} executed (${detailParts.join(', ')})`
+      : `${actionName} executed`;
 
   return {
     applied: true,
@@ -287,10 +386,15 @@ export function detectProseBluff(
     const conditionalNegation = /\b(if\s+i|would\s+have|will\s+not|won't|didn't|did\s+not|refuse\s+to|never)\b/i;
     if (!conditionalNegation.test(lower)) {
       const matched = allowedActions.find((a) => {
-        const words = a.name.toLowerCase().split('_').filter((w) => w.length > 2);
+        const aName = a?.name || (a as any)?.id || (a as any)?.action;
+        if (typeof aName !== 'string') return false;
+        const words = aName.toLowerCase().split('_').filter((w) => w.length > 2);
         return words.some((w) => lower.includes(w));
       });
-      return { isBluff: true, matchedAction: matched?.name || allowedActions[0]?.name };
+      return {
+        isBluff: true,
+        matchedAction: matched?.name || (matched as any)?.id || allowedActions[0]?.name,
+      };
     }
   }
 

@@ -12,13 +12,16 @@ import {
   Upload,
   RotateCcw,
 } from 'lucide-react';
-import { AgentStatus, IArenaActionDef, IShockRule } from '../types';
+import { AgentStatus, IArenaActionDef, IShockRule, IGodInterventionDef, ITimeoutRule, IClockTick } from '../types';
 
 export interface WorldEngineSpec {
   worldState?: Record<string, any>;
   hiddenWorldKeys?: string[];
   allowedActions?: IArenaActionDef[];
   shockRules?: IShockRule[];
+  godInterventions?: IGodInterventionDef[];
+  timeoutRule?: ITimeoutRule;
+  clockTick?: IClockTick;
   agentStatuses?: Record<string, AgentStatus>;
   epilogueTurns?: number;
 }
@@ -152,6 +155,9 @@ export const WorldEngineEditor: React.FC<WorldEngineEditorProps> = ({ spec, onCh
             hiddenWorldKeys: spec.hiddenWorldKeys || [],
             allowedActions: spec.allowedActions || [],
             shockRules: spec.shockRules || [],
+            godInterventions: spec.godInterventions || [],
+            clockTick: spec.clockTick,
+            timeoutRule: spec.timeoutRule,
             agentStatuses: spec.agentStatuses || { agent_a: 'active', agent_b: 'active' },
             epilogueTurns: spec.epilogueTurns ?? 1,
           },
@@ -168,11 +174,29 @@ export const WorldEngineEditor: React.FC<WorldEngineEditorProps> = ({ spec, onCh
     try {
       const parsed = JSON.parse(text);
       setJsonError(null);
+      const normalizedActions = Array.isArray(parsed.allowedActions)
+        ? parsed.allowedActions.map((a: any) => ({
+            ...a,
+            name: String(a?.name || a?.id || a?.action || '').trim(),
+          }))
+        : [];
+      const normalizedRules = Array.isArray(parsed.shockRules)
+        ? parsed.shockRules.map((r: any, idx: number) => ({
+            ...r,
+            id: r.id || `rule_${idx + 1}`,
+            label: r.label || r.id || `Rule ${idx + 1}`,
+            triggerType: r.triggerType || r.type || 'threshold',
+            fired: Boolean(r.fired),
+          }))
+        : [];
       onChange({
         worldState: parsed.worldState,
         hiddenWorldKeys: Array.isArray(parsed.hiddenWorldKeys) ? parsed.hiddenWorldKeys : [],
-        allowedActions: Array.isArray(parsed.allowedActions) ? parsed.allowedActions : [],
-        shockRules: Array.isArray(parsed.shockRules) ? parsed.shockRules : [],
+        allowedActions: normalizedActions,
+        shockRules: normalizedRules,
+        godInterventions: Array.isArray(parsed.godInterventions) ? parsed.godInterventions : [],
+        timeoutRule: parsed.timeoutRule,
+        clockTick: parsed.clockTick,
         agentStatuses: parsed.agentStatuses || { agent_a: 'active', agent_b: 'active' },
         epilogueTurns: typeof parsed.epilogueTurns === 'number' ? parsed.epilogueTurns : 1,
       });

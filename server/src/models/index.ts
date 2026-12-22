@@ -7,3 +7,4 @@ export * from './Belief';
 export * from './WorldBeacon';
 export * from './WorldArtifact';
 export * from './CouncilEvent';
+export * from './Preset';

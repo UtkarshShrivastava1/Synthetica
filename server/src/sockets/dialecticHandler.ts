@@ -76,10 +76,32 @@ export function registerDialecticSockets(io: Server) {
       await DialecticOrchestrator.abortSession(sessionId, io);
     });
 
-    // External Intervention Injection (Oracle Perturbation)
-    socket.on('session:inject', async ({ sessionId, message }: { sessionId: string; message: string }) => {
-      await DialecticOrchestrator.injectIntervention(sessionId, message, io);
-    });
+    // External Intervention Injection (Oracle Perturbation / Typed Channel / Dynamic Action)
+    socket.on(
+      'session:inject',
+      async ({
+        sessionId,
+        message,
+        channelType,
+        oracleAudience,
+        oracleSpeaker,
+        unlockAction,
+      }: {
+        sessionId: string;
+        message: string;
+        channelType?: 'VERIFIED_ALLY' | 'NEUTRAL_TELEMETRY' | 'UNKNOWN_SIGNAL' | 'HOSTILE_BROADCAST';
+        oracleAudience?: 'all' | string[];
+        oracleSpeaker?: string;
+        unlockAction?: any;
+      }) => {
+        await DialecticOrchestrator.injectIntervention(sessionId, message, io, {
+          channelType,
+          oracleAudience,
+          oracleSpeaker,
+          unlockAction,
+        });
+      }
+    );
 
     socket.on('disconnect', () => {
       console.log(`[Socket.IO] Client disconnected: ${socket.id}`);

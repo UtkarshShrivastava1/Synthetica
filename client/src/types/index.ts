@@ -1,6 +1,7 @@
 export type SessionStatus = 'INITIALIZING' | 'RUNNING' | 'PAUSED' | 'CONVERGED' | 'RESOLVED' | 'EXHAUSTED' | 'FAILED';
 export type TurnMode = 'round_robin' | 'floor_bidding';
 export type AgentStatus = 'active' | 'escaped' | 'eliminated';
+export type OracleChannelType = 'VERIFIED_ALLY' | 'NEUTRAL_TELEMETRY' | 'UNKNOWN_SIGNAL' | 'HOSTILE_BROADCAST';
 
 export interface IArenaActionDef {
   name: string;
@@ -16,7 +17,51 @@ export interface IArenaActionDef {
   isIrreversible?: boolean;
   endsRun?: boolean;
   epilogueTurns?: number;
+  requiresActiveOpponent?: boolean;
   consequenceTemplate?: string;
+  unlockedByOracleTurn?: number;
+  expiresAtDelibTurn?: number;
+  oneShot?: boolean;
+  used?: boolean;
+  emergentMeta?: {
+    createdBy: string;
+    createdByName: string;
+    turn: number;
+    verdict: 'approved' | 'nerfed';
+    costSummary: string;
+    arbiterNote: string;
+    counterHint?: string;
+    hidden?: boolean;
+  };
+}
+
+export interface IGodInterventionDef {
+  id: string;
+  label: string;
+  description?: string;
+  effects: {
+    set?: Record<string, number | string | boolean>;
+    delta?: Record<string, number>;
+    setAgentStatus?: Record<string, AgentStatus>;
+    revealKeys?: string[];
+  };
+  bannerTemplate: string;
+  confirmRequired?: boolean;
+}
+
+export interface ITimeoutRule {
+  timerKey: string;
+  threshold: number;
+  effects: {
+    set?: Record<string, number | string | boolean>;
+    setAgentStatus?: Record<string, AgentStatus>;
+  };
+  banner: string;
+}
+
+export interface IClockTick {
+  key: string;
+  delta: number;
 }
 
 export interface IShockRule {
@@ -72,6 +117,39 @@ export interface IShockConfig {
   shocksDelivered?: number;
 }
 
+export interface IStoryAnalysis {
+  title: string;
+  outcomeLabel: string;
+  storyMarkdown: string;
+  seededVsEmergent: {
+    seededElements: string[];
+    emergentElements: string[];
+    bugOrLoopAnomalies: string[];
+  };
+  turningPoints: Array<{
+    turnNumber: number;
+    label: string;
+    detail: string;
+  }>;
+  metrics: {
+    totalDeliberationTurns: number;
+    totalFeedEvents: number;
+    actionsApplied: number;
+    silentActions: number;
+    bluffsDetected: number;
+    firstAggressiveActionTurn?: number;
+    firstIrreversibleAction?: string;
+    agentDriftSummary: Array<{
+      agentName: string;
+      initialStance: string;
+      finalStance: string;
+      driftScore: number;
+    }>;
+    emergenceScoreLabel: string;
+  };
+  generatedAt: string | Date;
+}
+
 export interface ISession {
   _id: string;
   topic: string;
@@ -87,6 +165,9 @@ export interface ISession {
   agentStatuses?: Record<string, AgentStatus>;
   shockRules?: IShockRule[];
   consequenceLog?: IConsequenceEntry[];
+  godInterventions?: IGodInterventionDef[];
+  timeoutRule?: ITimeoutRule;
+  clockTick?: IClockTick;
   agentConfig: {
     agentA: IAgentConfig;
     agentB: IAgentConfig;
@@ -100,6 +181,20 @@ export interface ISession {
   worldLoreChunksCount?: number;
   parentSessionId?: string | null;
   forkedFromTurn?: number | null;
+  enableEmergentMechanics?: boolean;
+  maxEmergentActionsPerAgent?: number;
+  maxEmergentVarsTotal?: number;
+  emergentUsage?: Record<string, number>;
+  emergentVarMeta?: Record<
+    string,
+    {
+      createdBy: string;
+      createdByName: string;
+      turn: number;
+      hidden?: boolean;
+    }
+  >;
+  storyAnalysis?: IStoryAnalysis;
   metrics: {
     avgConvergenceScore: number;
     consecutiveHighScores: number;
@@ -122,7 +217,7 @@ export interface IRawTurn {
   sender: string;
   recipient: string;
   message: string;
-  turnType?: 'dialogue' | 'consequence' | 'silence' | 'whisper' | 'oracle';
+  turnType?: 'dialogue' | 'consequence' | 'silence' | 'whisper' | 'oracle' | 'emergent_forged' | 'emergent_rejected';
   privateThought?: string;
   intent?: 'SPEAK' | 'ACT_SILENTLY' | 'STAY_SILENT';
   action?: string;
@@ -132,6 +227,9 @@ export interface IRawTurn {
   isSilentAction?: boolean;
   urgency?: number;
   whisperTo?: string;
+  channelType?: OracleChannelType;
+  oracleAudience?: 'all' | string[];
+  oracleSpeaker?: string;
   source?: 'gemini' | 'fallback' | 'oracle';
   modelUsed?: string;
   retrievedMemories: IRetrievedMemory[];

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
-import { ISession, IRawTurn, IAgentReflection, IThinkingState, SessionStatus } from '../types';
+import { ISession, IRawTurn, IAgentReflection, IThinkingState, SessionStatus, OracleChannelType } from '../types';
 
 const SOCKET_SERVER_URL =
   (import.meta as any).env?.DEV && typeof window !== 'undefined'
@@ -119,23 +119,56 @@ export function useDialecticSocket(activeSessionId: string | null) {
       );
     });
 
-    socket.on('session:worldState', (data: { sessionId: string; worldState: Record<string, any>; agentStatuses?: Record<string, any>; consequenceLog?: any[] }) => {
-      setSession((prev) =>
-        prev
-          ? {
-              ...prev,
-              worldState: data.worldState,
-              ...(data.agentStatuses ? { agentStatuses: data.agentStatuses } : {}),
-              ...(data.consequenceLog ? { consequenceLog: data.consequenceLog } : {}),
-            }
-          : null
-      );
-    });
+    socket.on(
+      'session:worldState',
+      (data: {
+        sessionId: string;
+        worldState: Record<string, any>;
+        agentStatuses?: Record<string, any>;
+        consequenceLog?: any[];
+        allowedActions?: any[];
+        emergentUsage?: Record<string, number>;
+        emergentVarMeta?: Record<string, any>;
+      }) => {
+        setSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                worldState: data.worldState,
+                ...(data.agentStatuses ? { agentStatuses: data.agentStatuses } : {}),
+                ...(data.consequenceLog ? { consequenceLog: data.consequenceLog } : {}),
+                ...(data.allowedActions ? { allowedActions: data.allowedActions } : {}),
+                ...(data.emergentUsage ? { emergentUsage: data.emergentUsage } : {}),
+                ...(data.emergentVarMeta ? { emergentVarMeta: data.emergentVarMeta } : {}),
+              }
+            : null
+        );
+      }
+    );
+
+    socket.on(
+      'session:agentConfig',
+      (data: { sessionId: string; agentConfig: any; agentStatuses?: Record<string, any> }) => {
+        setSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                agentConfig: data.agentConfig,
+                ...(data.agentStatuses ? { agentStatuses: data.agentStatuses } : {}),
+              }
+            : null
+        );
+      }
+    );
 
     socket.on('session:ended', (data: { sessionId: string; reason: string; finalTurn: number }) => {
       setTerminationReason(data.reason);
       setThinkingState(null);
       setSession((prev) => (prev ? { ...prev, status: data.reason as SessionStatus, currentTurn: data.finalTurn } : null));
+    });
+
+    socket.on('session:analysisReady', (data: { sessionId: string; storyAnalysis: any }) => {
+      setSession((prev) => (prev ? { ...prev, storyAnalysis: data.storyAnalysis } : null));
     });
 
     socket.on('session:error', (data: { sessionId: string; message: string }) => {
@@ -192,9 +225,21 @@ export function useDialecticSocket(activeSessionId: string | null) {
   }, [activeSessionId]);
 
   const injectIntervention = useCallback(
-    (message: string) => {
+    (
+      message: string,
+      options?: {
+        channelType?: OracleChannelType;
+        oracleAudience?: 'all' | string[];
+        oracleSpeaker?: string;
+        unlockAction?: any;
+      }
+    ) => {
       if (socketRef.current && activeSessionId) {
-        socketRef.current.emit('session:inject', { sessionId: activeSessionId, message });
+        socketRef.current.emit('session:inject', {
+          sessionId: activeSessionId,
+          message,
+          ...(options || {}),
+        });
       }
     },
     [activeSessionId]

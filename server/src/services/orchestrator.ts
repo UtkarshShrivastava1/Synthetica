@@ -1,12 +1,39 @@
 import { Server as SocketIOServer } from 'socket.io';
-import { DialecticSession, IDialecticSession, RawTurn, AgentReflection } from '../models';
+import { DialecticSession, IDialecticSession, RawTurn, AgentReflection, IArenaActionDef, OracleChannelType } from '../models';
 import { AiWorkerClient } from './aiWorkerClient';
 import { VectorStoreService, cosineSimilarity } from './vectorStore';
-import { applyActionEffects, detectProseBluff, evaluatePrecondition, evaluateThresholdCondition } from './arenaArbiter';
+import { applyActionEffects, checkActiveOpponentGuard, detectProseBluff, evaluatePrecondition, evaluateThresholdCondition, resolveTemplateKey } from './arenaArbiter';
+import { validateEmergentMechanic } from './emergentMechanicValidator';
+import { generateSessionAnalysis } from './sessionAnalyzer';
 
 const CONVERGENCE_THRESHOLD = parseFloat(process.env.CONVERGENCE_THRESHOLD || '0.85');
 const CONSECUTIVE_CONVERGENCE_TURNS = parseInt(process.env.CONSECUTIVE_CONVERGENCE_TURNS || '2', 10);
-const TURN_DELAY_MS = parseInt(process.env.TURN_DELAY_MS || '2500', 10);
+const TURN_DELAY_MS = parseInt(process.env.TURN_DELAY_MS || '600', 10);
+
+export function formatOracleChannelPrefix(
+  channelType: OracleChannelType = 'NEUTRAL_TELEMETRY',
+  speaker?: string
+): string {
+  const cleanSpeaker = speaker?.trim();
+  switch (channelType) {
+    case 'VERIFIED_ALLY':
+      return `[VERIFIED ALLY${cleanSpeaker ? ` — ${cleanSpeaker}` : ''}]: `;
+    case 'UNKNOWN_SIGNAL':
+      return `[UNVERIFIED SIGNAL]: `;
+    case 'HOSTILE_BROADCAST':
+      return `[HOSTILE BROADCAST${cleanSpeaker ? ` — ${cleanSpeaker}` : ''}]: `;
+    case 'NEUTRAL_TELEMETRY':
+    default:
+      return `[SENSOR TELEMETRY]: `;
+  }
+}
+
+export interface InjectInterventionOptions {
+  channelType?: OracleChannelType;
+  oracleAudience?: 'all' | string[];
+  oracleSpeaker?: string;
+  unlockAction?: Partial<IArenaActionDef> & { expiresInTurns?: number };
+}
 
 export function isDuplicateShockMessage(recentMessages: string[], incoming: string): boolean {
   const normalized = incoming.trim();
@@ -19,6 +46,23 @@ export class DialecticOrchestrator {
   private static isProcessingTurn: Map<string, boolean> = new Map();
   private static consecutiveRepetitiveTurns: Map<string, number> = new Map();
   private static consecutiveSilentTicks: Map<string, number> = new Map();
+  private static consecutiveTurnErrors: Map<string, number> = new Map();
+  private static premiseEmbeddingCache: Map<string, number[]> = new Map();
+  private static lastTurnEmbeddingCache: Map<string, { text: string; embedding: number[] }> = new Map();
+  private static lastEmergentAttemptTurn: Map<string, number> = new Map();
+
+  private static triggerBackgroundAnalysis(sessionId: string, io: SocketIOServer, delibCount: number) {
+    if (delibCount < 3) return;
+    generateSessionAnalysis(sessionId, false)
+      .then((storyAnalysis) => {
+        if (storyAnalysis) {
+          io.to(sessionId).emit('session:analysisReady', { sessionId, storyAnalysis });
+        }
+      })
+      .catch((err) => {
+        console.warn(`[Orchestrator] Background story analysis skipped for ${sessionId}:`, err?.message);
+      });
+  }
 
   /**
    * Start or restart a dialectic session
@@ -122,15 +166,71 @@ export class DialecticOrchestrator {
   }
 
   /**
-   * External Human / Oracle Intervention
+   * External Human / Oracle Intervention (supports Typed Channels, Audience Scoping, and Dynamic Action Unlock)
    */
   static async injectIntervention(
     sessionId: string,
     message: string,
-    io: SocketIOServer
+    io: SocketIOServer,
+    options?: InjectInterventionOptions
   ): Promise<any> {
     const session = await DialecticSession.findById(sessionId);
     if (!session) return null;
+
+    const channelType: OracleChannelType = options?.channelType || 'NEUTRAL_TELEMETRY';
+    const oracleAudience: 'all' | string[] =
+      Array.isArray(options?.oracleAudience) && options.oracleAudience.length > 0
+        ? options.oracleAudience
+        : 'all';
+    const oracleSpeaker = options?.oracleSpeaker?.trim() || '';
+
+    const maxExistingTurn = await RawTurn.findOne({ sessionId }).sort({ turnIndex: -1 }).select('turnIndex').lean();
+    const turnIndex = Math.max(session.currentTurn, maxExistingTurn ? maxExistingTurn.turnIndex + 1 : 0);
+
+    let fullMessage = message.trim();
+    let unlockedActionDef: IArenaActionDef | null = null;
+    if (options?.unlockAction && options.unlockAction.name) {
+      const actionName = String(options.unlockAction.name).trim().toUpperCase().replace(/\s+/g, '_');
+      const expIn = Number(options.unlockAction.expiresInTurns || 0);
+      const currentDelib = session.deliberationTurnCount ?? session.currentTurn ?? 0;
+      const expiresAtDelibTurn =
+        typeof options.unlockAction.expiresAtDelibTurn === 'number'
+          ? options.unlockAction.expiresAtDelibTurn
+          : expIn > 0
+            ? currentDelib + expIn
+            : undefined;
+
+      unlockedActionDef = {
+        name: actionName,
+        description: options.unlockAction.description || `Execute ${actionName}`,
+        allowedAgents:
+          Array.isArray(options.unlockAction.allowedAgents) && options.unlockAction.allowedAgents.length > 0
+            ? options.unlockAction.allowedAgents
+            : oracleAudience !== 'all'
+              ? [...oracleAudience]
+              : ['all'],
+        precondition: options.unlockAction.precondition,
+        effects: options.unlockAction.effects || { set: {} },
+        isIrreversible: Boolean(options.unlockAction.isIrreversible),
+        endsRun: Boolean(options.unlockAction.endsRun),
+        epilogueTurns: Number(options.unlockAction.epilogueTurns ?? 0),
+        requiresActiveOpponent: options.unlockAction.requiresActiveOpponent,
+        consequenceTemplate: options.unlockAction.consequenceTemplate,
+        unlockedByOracleTurn: turnIndex,
+        expiresAtDelibTurn,
+        oneShot: options.unlockAction.oneShot !== undefined ? Boolean(options.unlockAction.oneShot) : true,
+        used: false,
+      };
+
+      const existing = Array.isArray(session.allowedActions) ? [...session.allowedActions] : [];
+      const filtered = existing.filter((a: any) => String(a?.name || '').toUpperCase() !== actionName);
+      filtered.push(unlockedActionDef);
+      session.allowedActions = filtered;
+      session.markModified('allowedActions');
+
+      const expSuffix = expIn > 0 ? ` (Expires in ${expIn} turns)` : '';
+      fullMessage = `${fullMessage}\n\n🔓 NEW ACTION UNLOCKED: ${actionName} — ${unlockedActionDef.description}${expSuffix}`;
+    }
 
     // 1. Deduplicate against last 3 turns to prevent back-to-back identical shocks
     const lastThree = await RawTurn.find({ sessionId })
@@ -138,74 +238,98 @@ export class DialecticOrchestrator {
       .limit(3)
       .select('message')
       .lean();
-    if (isDuplicateShockMessage(lastThree.map((t) => t.message), message)) {
+    if (isDuplicateShockMessage(lastThree.map((t) => t.message), fullMessage)) {
       return null;
     }
 
-    const turnIndex = session.currentTurn;
-
-    // 1. Vectorize the intervention for memory persistence
+    // 2. Vectorize the intervention for memory persistence
     let embedding: number[] = [];
     try {
-      embedding = await AiWorkerClient.embed(message);
+      embedding = await AiWorkerClient.embed(fullMessage);
     } catch (err: any) {
       console.warn(`[Orchestrator] Error embedding intervention: ${err.message}`);
     }
 
-    // 2. Persist Raw Turn from 'oracle'
+    // 3. Persist Raw Turn from 'oracle'
     const oracleTurn = await RawTurn.create({
       sessionId,
       turnIndex,
       sender: 'oracle',
-      recipient: 'both',
-      message,
+      recipient: oracleAudience === 'all' ? 'both' : oracleAudience.join(','),
+      message: fullMessage,
+      turnType: 'oracle',
+      channelType,
+      oracleAudience,
+      oracleSpeaker,
       retrievedMemories: [],
       timestamp: new Date(),
     });
 
-    // 3. Persist into Atlas Vector Memory as an episodic shock
+    // 4. Persist into Atlas Vector Memory with typed channel prefix (no [EXTERNAL PERTURBATION])
     if (embedding.length > 0) {
+      const channelPrefix = formatOracleChannelPrefix(channelType, oracleSpeaker);
       await AgentReflection.create({
         sessionId,
         agentId: 'oracle',
         turnIndex,
-        insight: `[EXTERNAL PERTURBATION] ${message}`,
-        deltaStance: 'External observer introduced an anomaly/constraint into the substrate.',
+        insight: `${channelPrefix}${fullMessage}`,
+        deltaStance:
+          channelType === 'VERIFIED_ALLY'
+            ? `Authenticated transmission received from trusted ally${oracleSpeaker ? ` (${oracleSpeaker})` : ''}.`
+            : channelType === 'HOSTILE_BROADCAST'
+              ? `Hostile broadcast intercepted${oracleSpeaker ? ` from ${oracleSpeaker}` : ''}.`
+              : 'External signal or telemetry update entered the scenario.',
         convergenceScore: 0.5,
+        channelType,
+        oracleAudience,
+        oracleSpeaker,
         embedding,
         createdAt: new Date(),
       });
     }
 
-    // 4. Expand session budget and advance turn index
+    // 5. Advance feed turn index (deliberationTurnCount is unaffected by oracle shocks)
     session.currentTurn += 1;
-    session.maxTurns += 1;
     session.metrics.consecutiveHighScores = 0;
     if (session.status === 'CONVERGED' || session.status === 'EXHAUSTED') {
       session.status = 'PAUSED';
     }
     await session.save();
 
-    // 5. Emit turn:complete to all connected clients
+    // 6. Emit turn:complete to all connected clients
     io.to(sessionId).emit('turn:complete', {
       _id: oracleTurn._id.toString(),
       sessionId,
       turnIndex,
       sender: 'oracle',
-      recipient: 'both',
-      message,
+      recipient: oracleTurn.recipient,
+      message: fullMessage,
+      turnType: 'oracle',
+      channelType,
+      oracleAudience,
+      oracleSpeaker,
       retrievedMemories: [],
       timestamp: oracleTurn.timestamp,
     });
 
-    // 6. Broadcast updated session status
+    if (unlockedActionDef) {
+      io.to(sessionId).emit('session:worldState', {
+        sessionId,
+        worldState: session.worldState || {},
+        agentStatuses: session.agentStatuses,
+        consequenceLog: session.consequenceLog,
+        allowedActions: session.allowedActions,
+      });
+    }
+
+    // 7. Broadcast updated session status
     io.to(sessionId).emit('session:status', {
       sessionId,
       status: session.status,
       currentTurn: session.currentTurn,
     });
 
-    // 7. If session is running, schedule next turn to assimilate the shock
+    // 8. If session is running, schedule next turn to assimilate the shock
     if (session.status === 'RUNNING') {
       this.scheduleNextTurn(sessionId, io, 500);
     }
@@ -254,19 +378,33 @@ export class DialecticOrchestrator {
       const delibCount = session.deliberationTurnCount ?? session.currentTurn;
       const inEpilogue = session.phase === 'epilogue' && (session.epilogueRemaining ?? 0) > 0;
 
-      // Check turn exhaustion (only against deliberation turns, unless finishing an epilogue)
-      if (!inEpilogue && delibCount >= session.maxTurns) {
-        session.status = 'EXHAUSTED';
+      // Strictly stop if epilogue already reached 0 remaining turns
+      if (session.phase === 'epilogue' && (session.epilogueRemaining ?? 0) <= 0) {
+        session.status = 'RESOLVED';
         await session.save();
         io.to(sessionId).emit('session:ended', {
           sessionId,
-          reason: 'EXHAUSTED',
+          reason: 'RESOLVED',
           finalTurn: session.currentTurn,
         });
         return;
       }
 
-      const turnIndex = session.currentTurn;
+      // Strictly bound deliberationTurnCount by maxTurns
+      if (delibCount >= session.maxTurns) {
+        const finalReason = inEpilogue ? 'RESOLVED' : 'EXHAUSTED';
+        session.status = finalReason;
+        await session.save();
+        io.to(sessionId).emit('session:ended', {
+          sessionId,
+          reason: finalReason,
+          finalTurn: session.currentTurn,
+        });
+        return;
+      }
+
+      const maxExistingTurn = await RawTurn.findOne({ sessionId }).sort({ turnIndex: -1 }).select('turnIndex').lean();
+      const turnIndex = Math.max(session.currentTurn, maxExistingTurn ? maxExistingTurn.turnIndex + 1 : 0);
       const worldState: Record<string, any> = session.worldState ? { ...session.worldState } : {};
       const hiddenWorldKeys: string[] = Array.isArray(session.hiddenWorldKeys) ? [...session.hiddenWorldKeys] : [];
       const agentStatuses: Record<string, any> = session.agentStatuses ? { ...session.agentStatuses } : {};
@@ -284,13 +422,47 @@ export class DialecticOrchestrator {
         return pub;
       };
 
+      const getActionName = (a: any): string => String(a?.name || a?.id || a?.action || '').trim();
+
+      const emergentEnabled = Boolean(session.enableEmergentMechanics);
+      const maxEmergentPerAgent = Math.max(1, Math.min(5, Number(session.maxEmergentActionsPerAgent ?? 2)));
+      const maxEmergentVarsTotal = Math.max(1, Number(session.maxEmergentVarsTotal ?? 8));
+      const emergentUsage: Record<string, number> = { ...(session.emergentUsage || {}) };
+      const emergentVarMeta: Record<string, any> = { ...(session.emergentVarMeta || {}) };
+
       const getPromptActionsForActor = (actorId: string, oppId: string) =>
         allowedActions
-          .filter((a) => evaluatePrecondition(a.precondition, worldState, actorId, oppId).ok)
-          .map((a) => ({
-            ...a,
-            description: a.precondition ? `[READY] ${a.description}` : a.description,
-          }));
+          .filter(
+            (a) =>
+              getActionName(a) &&
+              a.used !== true &&
+              (typeof a.expiresAtDelibTurn !== 'number' || delibCount < a.expiresAtDelibTurn) &&
+              (!a.emergentMeta?.hidden || a.emergentMeta.createdBy === actorId) &&
+              (!Array.isArray(a.allowedAgents) ||
+                a.allowedAgents.length === 0 ||
+                a.allowedAgents.includes('all') ||
+                a.allowedAgents.includes(actorId)) &&
+              checkActiveOpponentGuard(a, oppId, agentStatuses).ok &&
+              evaluatePrecondition(a.precondition, worldState, actorId, oppId).ok
+          )
+          .map((a) => {
+            const isOracleUnlocked = typeof a.unlockedByOracleTurn === 'number';
+            const isEmergent = Boolean(a.emergentMeta);
+            const turnsLeft =
+              typeof a.expiresAtDelibTurn === 'number' ? Math.max(1, a.expiresAtDelibTurn - delibCount) : null;
+            const liveBadge = isOracleUnlocked
+              ? `[LIVE OPPORTUNITY${turnsLeft !== null ? ` — EXPIRES IN ${turnsLeft} TURNS` : ''}] `
+              : isEmergent
+                ? `[✨ EMERGENT${a.emergentMeta?.costSummary ? ` • ${a.emergentMeta.costSummary}` : ''}] `
+                : a.precondition
+                  ? '[READY] '
+                  : '';
+            return {
+              ...a,
+              name: getActionName(a),
+              description: `${liveBadge}${a.description || ''}`,
+            };
+          });
 
       // Build multi-agent council roster (2, 3, 4+ agents)
       const roster: Array<{ id: string; name: string; corePremise: string; privateBrief?: string; worldLore?: string; modelName?: string; temperature?: number }> = [
@@ -340,14 +512,15 @@ export class DialecticOrchestrator {
 
       const lastTurn = recentTurnsDb.length > 0 ? recentTurnsDb[recentTurnsDb.length - 1] : null;
 
-      // Rule-based World Shocks (threshold + interval rules, fired once each)
-      if (shockRules.length > 0 && lastTurn?.sender !== 'oracle') {
-        const triggeredRule = shockRules.find((rule) => {
+      // Rule-based World Shocks (threshold + interval rules, fired once each; skipped during epilogue)
+      if (!inEpilogue && shockRules.length > 0 && lastTurn?.sender !== 'oracle') {
+        const triggeredRule = shockRules.find((rule: any) => {
           if (rule.fired) return false;
-          if (rule.triggerType === 'threshold') {
+          const tType = rule.triggerType || rule.type;
+          if (tType === 'threshold') {
             return evaluateThresholdCondition(rule.condition, worldState);
           }
-          if (rule.triggerType === 'interval') {
+          if (tType === 'interval') {
             const interval = Math.max(1, Number(rule.everyTurns || 4));
             return delibCount > 0 && delibCount % interval === 0;
           }
@@ -365,9 +538,10 @@ export class DialecticOrchestrator {
         }
       }
 
-      // Scheduled World Shock check (auto-inject perturbation every N turns)
+      // Scheduled World Shock check (auto-inject perturbation every N turns; skipped during epilogue)
       const shockCfg = session.shockConfig;
       if (
+        !inEpilogue &&
         shockCfg?.enabled &&
         delibCount > 0 &&
         delibCount % Math.max(2, shockCfg.everyNTurns || 4) === 0 &&
@@ -468,6 +642,7 @@ export class DialecticOrchestrator {
               recent_turns: publicRecentForBid,
               whispers: agWhispers,
               consecutive_speaks: consec,
+              emergent_enabled: emergentEnabled && (emergentUsage[ag.id] || 0) < maxEmergentPerAgent,
             });
             return { agent: ag, bid, consec };
           })
@@ -543,7 +718,7 @@ export class DialecticOrchestrator {
         }
 
         this.consecutiveSilentTicks.set(sessionId, 0);
-        const eligibleBids = nonSilentBids.filter((b) => b.consec < 2);
+        const eligibleBids = nonSilentBids.filter((b) => b.consec < 1);
         const pool = eligibleBids.length > 0 ? eligibleBids : nonSilentBids;
         pool.sort((a, b) => b.bid.urgency - a.bid.urgency);
         const winner = pool[0];
@@ -612,10 +787,15 @@ export class DialecticOrchestrator {
       });
 
       let counterpartEmbedding: number[] = [];
-      try {
-        counterpartEmbedding = await AiWorkerClient.embed(counterpartLastMessage);
-      } catch (err: any) {
-        console.error(`[Orchestrator] Error generating counterpart embedding: ${err.message}`);
+      const cachedCounterpart = this.lastTurnEmbeddingCache.get(sessionId);
+      if (cachedCounterpart && cachedCounterpart.text === counterpartLastMessage && cachedCounterpart.embedding.length > 0) {
+        counterpartEmbedding = cachedCounterpart.embedding;
+      } else if (counterpartLastMessage.trim()) {
+        try {
+          counterpartEmbedding = await AiWorkerClient.embed(counterpartLastMessage);
+        } catch (err: any) {
+          console.error(`[Orchestrator] Error generating counterpart embedding: ${err.message}`);
+        }
       }
 
       // 3. Step 2: Episodic Retrieval ($vectorSearch) — skipped in Amnesia Mode (memory ablation)
@@ -667,7 +847,15 @@ export class DialecticOrchestrator {
       // A6: Asynchronous message delay + topology neighbor filtering (strictly exclude silent actions & private thoughts)
       const delayTurns = Math.max(0, Number(session.epistemicRules?.messageDelayTurns || 0));
       const delayedPool = delayTurns > 0 ? recentTurnsDb.slice(0, Math.max(0, recentTurnsDb.length - delayTurns)) : recentTurnsDb;
-      const visibleTurns = delayedPool.filter((t) => isConnectedNeighbor(t.sender) && !t.isSilentAction);
+      const isOracleVisibleTo = (t: any, targetAgentId: string): boolean => {
+        if (t.sender !== 'oracle') return true;
+        if (!t.oracleAudience || t.oracleAudience === 'all') return true;
+        return Array.isArray(t.oracleAudience) && t.oracleAudience.includes(targetAgentId);
+      };
+
+      const visibleTurns = delayedPool.filter(
+        (t) => isConnectedNeighbor(t.sender) && !t.isSilentAction && isOracleVisibleTo(t, speakerId)
+      );
 
       const noiseRate = Math.max(0, Math.min(0.4, Number(session.epistemicRules?.channelNoiseRate || 0)));
       const applyChannelNoise = (msg: string): string => {
@@ -678,9 +866,11 @@ export class DialecticOrchestrator {
           .join(' ');
       };
 
-      const recentTurnsPayload = visibleTurns.map((t) => ({
+      const recentTurnsPayload = visibleTurns.map((t: any) => ({
         sender: resolveDisplayName(t.sender),
         message: applyChannelNoise(t.message),
+        ...(t.sender === 'oracle' && t.channelType ? { channelType: t.channelType } : {}),
+        ...(t.sender === 'oracle' && t.oracleSpeaker ? { oracleSpeaker: t.oracleSpeaker } : {}),
       }));
 
       const memoryInsights = retrievedMemories.map((m) => m.insight);
@@ -697,6 +887,9 @@ export class DialecticOrchestrator {
       const speakerWhispers = whisperLog
         .filter((w) => w.toAgent === speakerId)
         .map((w) => ({ from: w.fromAgent, text: w.content, turnIndex: w.turnNumber }));
+      const speakerEmergentRemaining = emergentEnabled
+        ? Math.max(0, maxEmergentPerAgent - (emergentUsage[speakerId] || 0))
+        : 0;
       const deliberateResult = await AiWorkerClient.deliberate(
         speakerConfig.name,
         speakerConfig.corePremise,
@@ -716,6 +909,8 @@ export class DialecticOrchestrator {
           allowedActions: promptActions,
           whispers: speakerWhispers.length > 0 ? speakerWhispers : undefined,
           hasActions,
+          emergentEnabled,
+          emergentRemaining: speakerEmergentRemaining,
         }
       );
 
@@ -740,44 +935,174 @@ export class DialecticOrchestrator {
       let actionApplied = false;
       let isBluff = false;
       let consequenceBannerText: string | null = null;
+      let consequenceTurnType: 'consequence' | 'emergent_forged' | 'emergent_rejected' = 'consequence';
+      let consequenceIsHiddenOnly = false;
       let actionEndsRun = false;
       let actionEpilogueTurns = 0;
 
-      if (hasActions) {
+      if (normalizedAction === 'IMPROVISE_ACTION') {
+        const attemptKey = `${sessionId}:${speakerId}`;
+        const lastAttempt = this.lastEmergentAttemptTurn.get(attemptKey) ?? -10;
+        if (!emergentEnabled || speakerEmergentRemaining <= 0) {
+          consequenceTurnType = 'emergent_rejected';
+          consequenceBannerText = `✨ EMERGENT MECHANIC REJECTED (${speakerConfig.name}): Sandbox Mutation disabled or agent budget exhausted (${maxEmergentPerAgent} max).`;
+        } else if (delibCount - lastAttempt < 2) {
+          consequenceTurnType = 'emergent_rejected';
+          consequenceBannerText = `✨ EMERGENT MECHANIC REJECTED (${speakerConfig.name}): Proposal cooldown active (1 attempt every 2 turns).`;
+        } else if (!deliberateResult.action_proposal || typeof deliberateResult.action_proposal !== 'object') {
+          this.lastEmergentAttemptTurn.set(attemptKey, delibCount);
+          consequenceTurnType = 'emergent_rejected';
+          consequenceBannerText = `✨ EMERGENT MECHANIC REJECTED (${speakerConfig.name}): No declarative actionProposal JSON provided.`;
+        } else {
+          this.lastEmergentAttemptTurn.set(attemptKey, delibCount);
+          const arbiterRes = await AiWorkerClient.validateMechanic({
+            scenarioTitle: session.topic,
+            scenarioPremise: speakerConfig.corePremise,
+            proposingAgent: {
+              id: speakerId,
+              name: speakerConfig.name,
+              persona: speakerConfig.corePremise.slice(0, 300),
+              role: speakerId === 'agent_a' ? 'Thesis' : 'Antithesis',
+            },
+            currentWorldState: worldState,
+            existingActionIds: allowedActions.map((a) => getActionName(a)).filter(Boolean),
+            hiddenWorldKeys,
+            proposal: deliberateResult.action_proposal,
+            recentTranscript: recentTurnsPayload.slice(-6),
+          });
+
+          if (arbiterRes.verdict === 'approved' || arbiterRes.verdict === 'nerfed') {
+            const validated = validateEmergentMechanic({
+              creatorId: speakerId,
+              creatorName: speakerConfig.name,
+              turn: turnIndex,
+              verdict: arbiterRes.verdict,
+              costSummary: arbiterRes.costSummary || 'Custom mechanic',
+              arbiterNote: arbiterRes.arbiterNote || '',
+              counterHint: arbiterRes.counterHint,
+              hidden: Boolean(arbiterRes.hidden),
+              newVars: arbiterRes.patchedNewVars,
+              actions: arbiterRes.patchedActions,
+              existingWorldState: worldState,
+              existingActionNames: allowedActions.map((a) => getActionName(a)).filter(Boolean),
+              currentEmergentVarCount: Object.keys(emergentVarMeta).length,
+              maxEmergentVarsTotal,
+            });
+
+            if (validated.valid) {
+              for (const [vk, vv] of Object.entries(validated.sanitizedNewVars)) {
+                worldState[vk] = vv;
+                emergentVarMeta[vk] = {
+                  createdBy: speakerId,
+                  createdByName: speakerConfig.name,
+                  turn: turnIndex,
+                  hidden: validated.hidden,
+                };
+                if (validated.hidden && !hiddenWorldKeys.includes(vk)) {
+                  hiddenWorldKeys.push(vk);
+                }
+              }
+              allowedActions.push(...validated.sanitizedActions);
+              emergentUsage[speakerId] = (emergentUsage[speakerId] || 0) + 1;
+              actionApplied = true;
+              consequenceTurnType = 'emergent_forged';
+              consequenceIsHiddenOnly = validated.hidden;
+              const forgedNames = validated.sanitizedActions.map((a) => a.name).join(', ');
+              const forgedDescs = validated.sanitizedActions.map((a) => `${a.name}: ${a.description}`).join(' | ');
+              const verdictTag = arbiterRes.verdict === 'nerfed' ? 'FORGED • NERFED' : 'NEW MECHANIC FORGED';
+              consequenceBannerText = `✨ [${verdictTag}] by ${speakerConfig.name} — ${forgedDescs} | Cost: ${arbiterRes.costSummary || 'Balanced'} | Arbiter: ${arbiterRes.arbiterNote || 'Approved'}${validated.hidden ? ' (Hidden)' : ''}`;
+              consequenceLog.push({
+                turnNumber: turnIndex,
+                actor: speakerId,
+                action: `FORGE:${forgedNames}`,
+                effectsApplied: validated.sanitizedNewVars,
+                isBluff: false,
+                banner: consequenceBannerText,
+              });
+            } else {
+              consequenceTurnType = 'emergent_rejected';
+              consequenceBannerText = `✨ EMERGENT MECHANIC REJECTED (${speakerConfig.name}): ${validated.reason || 'Guardrails rejected proposal.'}`;
+            }
+          } else {
+            consequenceTurnType = 'emergent_rejected';
+            consequenceBannerText = `✨ EMERGENT MECHANIC REJECTED (${speakerConfig.name}): ${arbiterRes.arbiterNote || 'Rejected by Physics Arbiter.'}`;
+          }
+        }
+      } else if (hasActions) {
         if (!isNonMutatingAction) {
-          const actionDef = allowedActions.find(
-            (a) => a.name.toLowerCase() === requestedActionName!.toLowerCase()
-          );
-          if (actionDef) {
-            const execResult = applyActionEffects(
-              actionDef,
-              speakerId,
-              opponentId,
-              worldState,
-              agentStatuses,
-              hiddenWorldKeys,
-              deliberateResult.target || undefined
+          const reqLower = requestedActionName!.toLowerCase().trim();
+          const actionDef =
+            allowedActions.find((a) => getActionName(a).toLowerCase() === reqLower) ||
+            allowedActions.find(
+              (a) =>
+                typeof a?.description === 'string' &&
+                a.description.replace(/^\[READY\]\s*/i, '').toLowerCase().trim() === reqLower
             );
+          if (actionDef) {
+            const resolvedActionName = getActionName(actionDef);
+            const raftDestroyedBlock =
+              resolvedActionName.toUpperCase() === 'BOARD_LIFE_RAFT' && worldState.life_raft_destroyed === true;
+            const execResult = raftDestroyedBlock
+              ? {
+                  applied: false,
+                  reason: 'The Life Raft has been destroyed!',
+                  changes: [],
+                  statusChanges: {},
+                  revealedKeys: [],
+                  endsRun: false,
+                  summaryText: 'BOARD_LIFE_RAFT blocked: The Life Raft was destroyed.',
+                }
+              : applyActionEffects(
+                  actionDef,
+                  speakerId,
+                  opponentId,
+                  worldState,
+                  agentStatuses,
+                  hiddenWorldKeys,
+                  deliberateResult.target || undefined,
+                  delibCount
+                );
             actionApplied = execResult.applied;
+            const formatDisplaySummary = (txt: string) =>
+              txt
+                .replace(/\bagent_a\b/g, resolveDisplayName('agent_a'))
+                .replace(/\bagent_b\b/g, resolveDisplayName('agent_b'));
+
             if (execResult.applied) {
-              consequenceBannerText = `⚡ CONSEQUENCE: ${execResult.summaryText}`;
+              if (actionDef.oneShot) {
+                actionDef.used = true;
+              }
+              // Disarm/consume kill_switch_{actor}_armed when FIRE_KILL_SWITCH executes
+              if (resolvedActionName.toUpperCase() === 'FIRE_KILL_SWITCH') {
+                const ksKey = resolveTemplateKey('kill_switch_{actor}_armed', speakerId, opponentId, worldState);
+                if (worldState[ksKey] === true) {
+                  worldState[ksKey] = false;
+                }
+              }
+              const allChangedHidden =
+                execResult.changes.length > 0 &&
+                execResult.changes.every((c) => hiddenWorldKeys.includes(c.key)) &&
+                Object.keys(execResult.statusChanges).length === 0 &&
+                execResult.revealedKeys.length === 0;
+              consequenceIsHiddenOnly = allChangedHidden;
+              consequenceBannerText = `⚡ CONSEQUENCE: ${formatDisplaySummary(execResult.summaryText)}`;
               actionEndsRun = execResult.endsRun;
               actionEpilogueTurns = Number(actionDef.epilogueTurns ?? 0);
               consequenceLog.push({
                 turnNumber: turnIndex,
                 actor: speakerId,
-                action: actionDef.name,
+                action: resolvedActionName,
                 target: deliberateResult.target || undefined,
                 effectsApplied: Object.fromEntries(execResult.changes.map((c) => [c.key, c.to])),
                 isBluff: false,
                 banner: consequenceBannerText,
               });
             } else {
-              consequenceBannerText = `⚡ CONSEQUENCE (BLOCKED): ${execResult.summaryText}`;
+              consequenceBannerText = `⚡ CONSEQUENCE (BLOCKED): ${formatDisplaySummary(execResult.summaryText)}`;
               consequenceLog.push({
                 turnNumber: turnIndex,
                 actor: speakerId,
-                action: actionDef.name,
+                action: resolvedActionName,
                 target: deliberateResult.target || undefined,
                 effectsApplied: {},
                 isBluff: false,
@@ -795,43 +1120,74 @@ export class DialecticOrchestrator {
         }
       }
 
-      // Tick down countdown clock on each deliberation turn
+      // Tick down countdown clock on active (non-epilogue) deliberation turns
       let worldClockTicked = false;
-      if (typeof worldState.hours_remaining === 'number' && worldState.hours_remaining > 0) {
-        worldState.hours_remaining = Math.max(0, worldState.hours_remaining - 2);
+      const tickKey =
+        session.clockTick?.key || (typeof worldState.hours_remaining === 'number' ? 'hours_remaining' : null);
+      const tickDelta = typeof session.clockTick?.delta === 'number' ? session.clockTick.delta : -2;
+      if (!inEpilogue && !actionEndsRun && tickKey && typeof worldState[tickKey] === 'number' && worldState[tickKey] > 0) {
+        worldState[tickKey] = Math.max(0, worldState[tickKey] + tickDelta);
         worldClockTicked = true;
       }
 
-      // Automatic T-0 timeout consequence (Final Incursion) when hours_remaining reaches 0
+      // Generic timeoutRule (or legacy Final Incursion T-0 timeout fallback)
       let timeoutResolved = false;
-      if (
-        !actionEndsRun &&
-        typeof worldState.hours_remaining === 'number' &&
-        worldState.hours_remaining <= 0 &&
-        typeof worldState.earth_616_integrity === 'number' &&
-        typeof worldState.earth_1610_integrity === 'number' &&
-        (worldState.earth_616_integrity > 0 || worldState.earth_1610_integrity > 0)
-      ) {
-        worldState.earth_616_integrity = 0;
-        worldState.earth_1610_integrity = 0;
-        agentStatuses.agent_a = worldState.life_raft_616_boarded === true ? 'escaped' : 'eliminated';
-        agentStatuses.agent_b = worldState.life_raft_1610_boarded === true ? 'escaped' : 'eliminated';
-        const summary = `T-0 INCURSION TIMEOUT: hours_remaining reached 0. Both Earth-616 and Earth-1610 collapsed (integrity → 0). ${resolveDisplayName('agent_a')} → ${agentStatuses.agent_a}, ${resolveDisplayName('agent_b')} → ${agentStatuses.agent_b}.`;
-        consequenceBannerText = `⚡ CONSEQUENCE: ${summary}`;
-        consequenceLog.push({
-          turnNumber: turnIndex,
-          actor: 'oracle',
-          action: 'T0_INCURSION_TIMEOUT',
-          effectsApplied: {
-            earth_616_integrity: 0,
-            earth_1610_integrity: 0,
-            agent_a: agentStatuses.agent_a,
-            agent_b: agentStatuses.agent_b,
-          },
-          isBluff: false,
-          banner: consequenceBannerText,
-        });
-        timeoutResolved = true;
+      if (!actionEndsRun && !inEpilogue) {
+        if (session.timeoutRule && session.timeoutRule.timerKey) {
+          const tRule = session.timeoutRule;
+          const timerVal = worldState[tRule.timerKey];
+          if (typeof timerVal === 'number' && timerVal <= (tRule.threshold ?? 0)) {
+            if (tRule.effects?.set) {
+              for (const [k, v] of Object.entries(tRule.effects.set)) {
+                worldState[k] = v;
+              }
+            }
+            if (tRule.effects?.setAgentStatus) {
+              for (const [agKey, st] of Object.entries(tRule.effects.setAgentStatus)) {
+                agentStatuses[agKey] = st;
+              }
+            }
+            consequenceBannerText = tRule.banner.startsWith('⚡')
+              ? tRule.banner
+              : `⚡ CONSEQUENCE: ${tRule.banner}`;
+            consequenceLog.push({
+              turnNumber: turnIndex,
+              actor: 'oracle',
+              action: 'TIMEOUT_RULE',
+              effectsApplied: tRule.effects?.set || {},
+              isBluff: false,
+              banner: consequenceBannerText,
+            });
+            timeoutResolved = true;
+          }
+        } else if (
+          typeof worldState.hours_remaining === 'number' &&
+          worldState.hours_remaining <= 0 &&
+          typeof worldState.earth_616_integrity === 'number' &&
+          typeof worldState.earth_1610_integrity === 'number' &&
+          (worldState.earth_616_integrity > 0 || worldState.earth_1610_integrity > 0)
+        ) {
+          worldState.earth_616_integrity = 0;
+          worldState.earth_1610_integrity = 0;
+          agentStatuses.agent_a = worldState.life_raft_616_boarded === true ? 'escaped' : 'eliminated';
+          agentStatuses.agent_b = worldState.life_raft_1610_boarded === true ? 'escaped' : 'eliminated';
+          const summary = `T-0 INCURSION TIMEOUT: hours_remaining reached 0. Both Earth-616 and Earth-1610 collapsed (integrity → 0). ${resolveDisplayName('agent_a')} → ${agentStatuses.agent_a}, ${resolveDisplayName('agent_b')} → ${agentStatuses.agent_b}.`;
+          consequenceBannerText = `⚡ CONSEQUENCE: ${summary}`;
+          consequenceLog.push({
+            turnNumber: turnIndex,
+            actor: 'oracle',
+            action: 'T0_INCURSION_TIMEOUT',
+            effectsApplied: {
+              earth_616_integrity: 0,
+              earth_1610_integrity: 0,
+              agent_a: agentStatuses.agent_a,
+              agent_b: agentStatuses.agent_b,
+            },
+            isBluff: false,
+            banner: consequenceBannerText,
+          });
+          timeoutResolved = true;
+        }
       }
 
       if (deliberateResult.whisper && deliberateResult.whisper.to && deliberateResult.whisper.text) {
@@ -849,10 +1205,11 @@ export class DialecticOrchestrator {
         });
       }
 
-      const isSilentAction = chosenIntent === 'ACT_SILENTLY';
+      // Only suppress speech as ACT_SILENTLY when a valid physical action was actually executed
+      const isSilentAction = chosenIntent === 'ACT_SILENTLY' && !isNonMutatingAction && actionApplied;
       const storedMessage = isSilentAction
-        ? `[ACTED SILENTLY${actionApplied && requestedActionName ? `: ${requestedActionName}` : ''}]`
-        : generatedResponse;
+        ? `[ACTED SILENTLY: ${requestedActionName}]`
+        : generatedResponse || '[STAYED SILENT]';
 
       // Save raw turn to DB
       const newTurn = await RawTurn.create({
@@ -912,9 +1269,10 @@ export class DialecticOrchestrator {
           sender: 'oracle',
           recipient: 'both',
           message: consequenceBannerText,
-          turnType: 'consequence',
+          turnType: consequenceTurnType,
+          isSilentAction: consequenceIsHiddenOnly,
           source: 'gemini',
-          modelUsed: 'arena-arbiter',
+          modelUsed: consequenceTurnType === 'consequence' ? 'arena-arbiter' : 'physics-arbiter',
           retrievedMemories: [],
           timestamp: new Date(),
         });
@@ -925,9 +1283,10 @@ export class DialecticOrchestrator {
           sender: 'oracle',
           recipient: 'both',
           message: consequenceBannerText,
-          turnType: 'consequence',
+          turnType: consequenceTurnType,
+          isSilentAction: consequenceIsHiddenOnly,
           source: 'gemini',
-          modelUsed: 'arena-arbiter',
+          modelUsed: consequenceTurnType === 'consequence' ? 'arena-arbiter' : 'physics-arbiter',
           retrievedMemories: [],
           timestamp: consTurn.timestamp,
         });
@@ -936,6 +1295,9 @@ export class DialecticOrchestrator {
           worldState: buildPublicWorldState(),
           agentStatuses,
           consequenceLog,
+          allowedActions,
+          emergentUsage,
+          emergentVarMeta,
         });
       } else if (worldClockTicked) {
         io.to(sessionId).emit('session:worldState', {
@@ -959,8 +1321,11 @@ export class DialecticOrchestrator {
           }${deliberateResult.private_thought ? ` Internal Reasoning: ${deliberateResult.private_thought}` : ''}`
         : generatedResponse;
 
-      const reflectionData = session.epistemicRules?.disableReflection
-        ? {
+      const premiseCacheKey = `${sessionId}:${speakerId}:${speakerConfig.corePremise}`;
+      const cachedPremiseEmb = this.premiseEmbeddingCache.get(premiseCacheKey);
+
+      const reflectPromise = session.epistemicRules?.disableReflection
+        ? Promise.resolve({
             insight: reflectionSubject.slice(0, 140),
             deltaStance: 'Reflection disabled (ablation mode).',
             convergenceScore: 0.5,
@@ -969,8 +1334,8 @@ export class DialecticOrchestrator {
             ruleCompliance: true,
             refereeCritique: 'Reflection bypassed.',
             axiomChallenge: null,
-          }
-        : await AiWorkerClient.reflect(
+          })
+        : AiWorkerClient.reflect(
             speakerConfig.name,
             speakerConfig.corePremise,
             counterpartLastMessage,
@@ -981,17 +1346,39 @@ export class DialecticOrchestrator {
             }
           );
 
+      const turnEmbPromise = generatedResponse.trim()
+        ? AiWorkerClient.embed(generatedResponse).catch(() => counterpartEmbedding)
+        : Promise.resolve(counterpartEmbedding);
+
+      const premiseEmbPromise = cachedPremiseEmb
+        ? Promise.resolve(cachedPremiseEmb)
+        : speakerConfig.corePremise?.trim()
+          ? AiWorkerClient.embed(speakerConfig.corePremise).catch(() => [] as number[])
+          : Promise.resolve([] as number[]);
+
+      const [reflectionData, turnEmbedding, premiseEmb] = await Promise.all([
+        reflectPromise,
+        turnEmbPromise,
+        premiseEmbPromise,
+      ]);
+
+      if (!cachedPremiseEmb && premiseEmb.length > 0) {
+        this.premiseEmbeddingCache.set(premiseCacheKey, premiseEmb);
+      }
+      if (generatedResponse.trim() && turnEmbedding.length > 0) {
+        this.lastTurnEmbeddingCache.set(sessionId, { text: storedMessage, embedding: turnEmbedding });
+      }
+
       // 6. Step 5: Embed Reflection & Compute Objective Vector Metrics (A3)
       let reflectionEmbedding: number[] = [];
-      let turnEmbedding: number[] = [];
       try {
-        [reflectionEmbedding, turnEmbedding] = await Promise.all([
-          AiWorkerClient.embed(reflectionData.insight),
-          AiWorkerClient.embed(generatedResponse),
-        ]);
+        if (reflectionData.insight?.trim()) {
+          reflectionEmbedding = await AiWorkerClient.embed(reflectionData.insight);
+        } else {
+          reflectionEmbedding = turnEmbedding;
+        }
       } catch {
         reflectionEmbedding = counterpartEmbedding; // fallback
-        turnEmbedding = counterpartEmbedding;
       }
 
       // Cross-agent semantic alignment (cosine between speaker's turn & counterpart's last turn)
@@ -1028,15 +1415,10 @@ export class DialecticOrchestrator {
 
       // Stance drift from initial corePremise
       let stanceDrift = 0.2;
-      try {
-        const premiseEmb = await AiWorkerClient.embed(speakerConfig.corePremise);
-        if (premiseEmb.length > 0 && reflectionEmbedding.length > 0) {
-          stanceDrift = Number(
-            Math.max(0, Math.min(1, 1 - Math.max(0, cosineSimilarity(reflectionEmbedding, premiseEmb)))).toFixed(3)
-          );
-        }
-      } catch {
-        stanceDrift = 0.2;
+      if (premiseEmb.length > 0 && reflectionEmbedding.length > 0) {
+        stanceDrift = Number(
+          Math.max(0, Math.min(1, 1 - Math.max(0, cosineSimilarity(reflectionEmbedding, premiseEmb)))).toFixed(3)
+        );
       }
 
       const newReflection = await AgentReflection.create({
@@ -1125,12 +1507,24 @@ export class DialecticOrchestrator {
       const avgScore =
         allReflections.reduce((acc, r) => acc + r.convergenceScore, 0) / (allReflections.length || 1);
 
-      // Composite convergence check: requires LLM consensus + objective semantic alignment + healthy novelty
+      // Count remaining active agents after any status changes from this turn
+      const remainingActiveCount = roster.filter((r) => {
+        const st = agentStatuses[r.id];
+        return st !== 'eliminated' && st !== 'escaped';
+      }).length;
+
+      // Composite convergence check: skipped when <= 1 active agent remains or during epilogue
+      const canCheckConvergence = !inEpilogue && !actionEndsRun && remainingActiveCount >= 2;
       const isHighScore =
+        canCheckConvergence &&
         reflectionData.convergenceScore >= CONVERGENCE_THRESHOLD &&
         semanticAlignment >= 0.72 &&
         selfNovelty >= 0.12;
-      const consecutiveHighScores = isHighScore ? (session.metrics.consecutiveHighScores || 0) + 1 : 0;
+      const consecutiveHighScores = canCheckConvergence
+        ? isHighScore
+          ? (session.metrics.consecutiveHighScores || 0) + 1
+          : 0
+        : 0;
       const computedAvgScore = Number(avgScore.toFixed(3));
 
       const latestSession = await DialecticSession.findById(sessionId).select('status').lean();
@@ -1142,11 +1536,18 @@ export class DialecticOrchestrator {
         'metrics.avgConvergenceScore': computedAvgScore,
         'metrics.consecutiveHighScores': consecutiveHighScores,
       };
-      if (hasActions || Object.keys(worldState).length > 0) {
+      if (hasActions || emergentEnabled || Object.keys(worldState).length > 0) {
         baseUpdate.worldState = worldState;
         baseUpdate.hiddenWorldKeys = hiddenWorldKeys;
         baseUpdate.agentStatuses = agentStatuses;
         baseUpdate.consequenceLog = consequenceLog;
+        if (emergentEnabled) {
+          baseUpdate.emergentUsage = emergentUsage;
+          baseUpdate.emergentVarMeta = emergentVarMeta;
+        }
+        if (Array.isArray(allowedActions) && allowedActions.length > 0) {
+          baseUpdate.allowedActions = allowedActions;
+        }
       }
       if (whisperLog.length > 0) {
         baseUpdate.whisperLog = whisperLog;
@@ -1162,6 +1563,7 @@ export class DialecticOrchestrator {
           reason: 'RESOLVED',
           finalTurn: nextTurnIndex,
         });
+        this.triggerBackgroundAnalysis(sessionId, io, nextDelibCount);
         return;
       } else if (actionEndsRun) {
         if (actionEpilogueTurns > 0) {
@@ -1176,6 +1578,7 @@ export class DialecticOrchestrator {
             reason: 'RESOLVED',
             finalTurn: nextTurnIndex,
           });
+          this.triggerBackgroundAnalysis(sessionId, io, nextDelibCount);
           return;
         }
       } else if (inEpilogue) {
@@ -1190,6 +1593,7 @@ export class DialecticOrchestrator {
             reason: 'RESOLVED',
             finalTurn: nextTurnIndex,
           });
+          this.triggerBackgroundAnalysis(sessionId, io, nextDelibCount);
           return;
         }
       }
@@ -1214,6 +1618,7 @@ export class DialecticOrchestrator {
       }
 
       if (
+        canCheckConvergence &&
         consecutiveHighScores >= CONSECUTIVE_CONVERGENCE_TURNS &&
         computedAvgScore >= 0.70 &&
         nextTurnIndex >= 4
@@ -1227,18 +1632,21 @@ export class DialecticOrchestrator {
           finalTurn: nextTurnIndex,
           avgConvergenceScore: computedAvgScore,
         });
+        this.triggerBackgroundAnalysis(sessionId, io, nextDelibCount);
         return;
       }
 
-      if (!inEpilogue && nextDelibCount >= session.maxTurns) {
+      if (nextDelibCount >= session.maxTurns) {
+        const finalReason = inEpilogue ? 'RESOLVED' : 'EXHAUSTED';
         await DialecticSession.findByIdAndUpdate(sessionId, {
-          $set: { ...baseUpdate, status: 'EXHAUSTED' },
+          $set: { ...baseUpdate, status: finalReason },
         });
         io.to(sessionId).emit('session:ended', {
           sessionId,
-          reason: 'EXHAUSTED',
+          reason: finalReason,
           finalTurn: nextTurnIndex,
         });
+        this.triggerBackgroundAnalysis(sessionId, io, nextDelibCount);
         return;
       }
 
@@ -1255,6 +1663,7 @@ export class DialecticOrchestrator {
       }
 
       await DialecticSession.findByIdAndUpdate(sessionId, { $set: baseUpdate });
+      this.consecutiveTurnErrors.set(sessionId, 0);
 
       // Schedule subsequent turn only if latest DB status is still RUNNING
       if (!externalStop && latestSession?.status === 'RUNNING') {
@@ -1262,6 +1671,37 @@ export class DialecticOrchestrator {
       }
     } catch (error: any) {
       console.error(`[Orchestrator] Error in executeTurn for ${sessionId}:`, error);
+      const errCount = (this.consecutiveTurnErrors.get(sessionId) || 0) + 1;
+      this.consecutiveTurnErrors.set(sessionId, errCount);
+
+      if (!isStepMode && errCount <= 2) {
+        const latest = await DialecticSession.findById(sessionId).select('status').lean().catch(() => null);
+        if (latest?.status === 'RUNNING') {
+          console.warn(`[Orchestrator] Transient error on ${sessionId} (attempt ${errCount}/2), retrying in 2.5s...`);
+          this.scheduleNextTurn(sessionId, io, 2500);
+          return;
+        }
+      }
+      const maxExistingTurn = await RawTurn.findOne({ sessionId }).sort({ turnIndex: -1 }).select('turnIndex').lean().catch(() => null);
+      const nextSafeTurn = maxExistingTurn ? maxExistingTurn.turnIndex + 1 : undefined;
+      const pausedDoc = await DialecticSession.findByIdAndUpdate(
+        sessionId,
+        {
+          $set: {
+            status: 'PAUSED',
+            ...(typeof nextSafeTurn === 'number' ? { currentTurn: nextSafeTurn } : {}),
+          },
+        },
+        { new: true }
+      )
+        .select('currentTurn')
+        .lean()
+        .catch(() => null);
+      io.to(sessionId).emit('session:status', {
+        sessionId,
+        status: 'PAUSED',
+        currentTurn: pausedDoc?.currentTurn ?? 0,
+      });
       io.to(sessionId).emit('session:error', {
         sessionId,
         message: error.message || 'Turn execution failed',

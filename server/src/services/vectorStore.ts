@@ -28,7 +28,13 @@ export function selectDiverseMemories(
   for (const item of candidates) {
     const normalized = item.insight.trim();
     if (!normalized || seenInsights.has(normalized)) continue;
-    const isOracle = item.agentId === 'oracle' || normalized.startsWith('[EXTERNAL PERTURBATION]');
+    const isOracle =
+      item.agentId === 'oracle' ||
+      normalized.startsWith('[EXTERNAL PERTURBATION]') ||
+      normalized.startsWith('[VERIFIED ALLY') ||
+      normalized.startsWith('[SENSOR TELEMETRY]') ||
+      normalized.startsWith('[UNVERIFIED SIGNAL]') ||
+      normalized.startsWith('[HOSTILE BROADCAST');
     if (isOracle && oracleCount >= 1) continue;
     const isSelf = Boolean(speakerId && item.agentId === speakerId && !isOracle);
     if (isSelf && selfCount >= 1) continue;
@@ -93,6 +99,7 @@ export class VectorStoreService {
             _id: 1,
             agentId: 1,
             insight: 1,
+            oracleAudience: 1,
             similarityScore: { $meta: 'vectorSearchScore' },
           },
         },
@@ -100,8 +107,13 @@ export class VectorStoreService {
 
       const results = await AgentReflection.aggregate(pipeline).exec();
       if (results && results.length > 0) {
+        const audienceFiltered = results.filter((r) => {
+          if (r.agentId !== 'oracle') return true;
+          if (!r.oracleAudience || r.oracleAudience === 'all') return true;
+          return Array.isArray(r.oracleAudience) && r.oracleAudience.includes(agentId);
+        });
         return selectDiverseMemories(
-          results.map((r) => ({
+          audienceFiltered.map((r) => ({
             reflectionId: r._id.toString(),
             agentId: r.agentId,
             insight: r.insight,
@@ -125,14 +137,20 @@ export class VectorStoreService {
         axiomStatus: { $ne: 'deprecated' },
         $or: [{ confidence: { $gte: 0.25 } }, { confidence: { $exists: false } }],
       })
-        .select('_id agentId insight embedding confidence turnIndex lastRecalledTurn')
+        .select('_id agentId insight embedding confidence turnIndex lastRecalledTurn oracleAudience')
         .lean();
 
       if (!priorReflections || priorReflections.length === 0) {
         return [];
       }
 
-      const scored = priorReflections.map((ref) => {
+      const visibleReflections = priorReflections.filter((ref: any) => {
+        if (ref.agentId !== 'oracle') return true;
+        if (!ref.oracleAudience || ref.oracleAudience === 'all') return true;
+        return Array.isArray(ref.oracleAudience) && ref.oracleAudience.includes(agentId);
+      });
+
+      const scored = visibleReflections.map((ref) => {
         const cos = cosineSimilarity(queryVector, ref.embedding);
         const conf = typeof ref.confidence === 'number' ? ref.confidence : 0.6;
         const age = Math.max(0, currentTurn - Math.max(0, ref.turnIndex ?? 0));

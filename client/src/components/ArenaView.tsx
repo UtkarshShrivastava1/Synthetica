@@ -31,6 +31,9 @@ import {
   History,
   AlertOctagon,
   Cpu,
+  RotateCcw,
+  BookmarkPlus,
+  Settings,
 } from 'lucide-react';
 import { ISession, IRawTurn, IThinkingState, IAgentReflection } from '../types';
 import { FormattedMessage } from './FormattedMessage';
@@ -51,10 +54,22 @@ interface ArenaViewProps {
   onAbort?: () => void;
   onOpenInterventionModal?: () => void;
   onExtendSession?: () => void;
+  onFreshRestart?: () => void;
+  onOpenSavePresetModal?: () => void;
+  onOpenSettingsModal?: () => void;
   onOpenExportModal?: () => void;
   onOpenNewModal?: () => void;
   onOpenHistoryModal?: () => void;
   onOpenDossier?: () => void;
+  onOpenStoryModal?: () => void;
+  onGodAction?: (payload: {
+    interventionId?: string;
+    label: string;
+    worldStatePatch?: Record<string, any>;
+    agentStatusesPatch?: Record<string, any>;
+    endStatus?: 'RESOLVED';
+    banner?: string;
+  }) => Promise<void> | void;
 }
 
 export const ArenaView: React.FC<ArenaViewProps> = ({
@@ -72,15 +87,22 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   onAbort,
   onOpenInterventionModal,
   onExtendSession,
+  onFreshRestart,
+  onOpenSavePresetModal,
+  onOpenSettingsModal,
   onOpenExportModal,
   onOpenNewModal,
   onOpenHistoryModal,
   onOpenDossier,
+  onOpenStoryModal,
+  onGodAction,
 }) => {
   const [expandedMemories, setExpandedMemories] = useState<Record<number, boolean>>({});
   const [expandedThoughts, setExpandedThoughts] = useState<Record<number, boolean>>({});
   const [showAllThoughts, setShowAllThoughts] = useState<boolean>(false);
   const [isWorldHudExpanded, setIsWorldHudExpanded] = useState<boolean>(true);
+  const [isGodMode, setIsGodMode] = useState<boolean>(false);
+  const [godBusy, setGodBusy] = useState<boolean>(false);
   const [feedFilter, setFeedFilter] = useState<'all' | 'dialogue' | 'events' | 'bluffs'>('all');
   const [copiedTurnIndex, setCopiedTurnIndex] = useState<number | null>(null);
   const [forkingTurnIndex, setForkingTurnIndex] = useState<number | null>(null);
@@ -274,6 +296,40 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
 
           {/* Right: Dossier, Export, History, New Session & Exit Fullscreen */}
           <div className="flex flex-wrap items-center gap-1.5">
+            {onForkTurn &&
+              session &&
+              (session.status === 'RESOLVED' ||
+                session.status === 'EXHAUSTED' ||
+                session.status === 'CONVERGED') &&
+              turns.length >= 2 && (
+                <button
+                  onClick={() => {
+                    const idx = Math.max(0, turns.length - 3);
+                    const targetTurn = turns[idx]?.turnIndex ?? 0;
+                    onForkTurn(targetTurn);
+                  }}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/35 text-[11px] font-semibold transition-colors"
+                  title="Fork an alternate timeline 2 turns before resolution"
+                >
+                  <GitBranch className="w-3.5 h-3.5 text-cyan-400" />
+                  <span className="hidden md:inline">Branch Before End</span>
+                </button>
+              )}
+            {onOpenStoryModal &&
+              session &&
+              (session.status === 'RESOLVED' ||
+                session.status === 'CONVERGED' ||
+                session.status === 'EXHAUSTED' ||
+                session.currentTurn >= 3) && (
+                <button
+                  onClick={onOpenStoryModal}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600/25 to-fuchsia-600/25 hover:from-indigo-600/40 hover:to-fuchsia-600/40 text-fuchsia-200 border border-fuchsia-500/40 text-[11px] font-semibold transition-colors"
+                  title="Story Summary & Emergent Analytics"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-fuchsia-300" />
+                  <span className="hidden md:inline">Story</span>
+                </button>
+              )}
             {onOpenDossier && (
               <button
                 onClick={() => {
@@ -305,6 +361,36 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
               >
                 <History className="w-3.5 h-3.5 text-indigo-400" />
                 <span className="hidden lg:inline">History</span>
+              </button>
+            )}
+            {onFreshRestart && session && (
+              <button
+                onClick={onFreshRestart}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-indigo-600/30 text-slate-200 border border-slate-700/70 hover:border-indigo-500/40 text-[11px] font-semibold transition-colors"
+                title="Fresh Restart with exact current setup"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="hidden sm:inline">Fresh Restart</span>
+              </button>
+            )}
+            {onOpenSavePresetModal && session && (
+              <button
+                onClick={onOpenSavePresetModal}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/35 text-[11px] font-semibold transition-colors"
+                title="Snapshot this session and save as a reusable Preset"
+              >
+                <BookmarkPlus className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden sm:inline">Save Preset</span>
+              </button>
+            )}
+            {onOpenSettingsModal && session && (
+              <button
+                onClick={onOpenSettingsModal}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700/70 text-[11px] font-semibold transition-colors"
+                title="Open current session settings to tweak & launch a variation"
+              >
+                <Settings className="w-3.5 h-3.5 text-sky-400" />
+                <span className="hidden sm:inline">Settings</span>
               </button>
             )}
             {onOpenNewModal && (
@@ -560,15 +646,34 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
         {/* Collapsible Visual World-State HUD */}
         {session?.worldState && Object.keys(session.worldState).length > 0 && (
           <div className="w-full pt-2 border-t border-slate-800/60">
-            <div className="flex items-center justify-between gap-2 mb-1.5">
-              <button
-                onClick={() => setIsWorldHudExpanded((p) => !p)}
-                className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-400 hover:text-amber-300 transition-colors"
-              >
-                <Zap className="w-3 h-3" />
-                <span>World State HUD ({Object.keys(session.worldState).length})</span>
-                {isWorldHudExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setIsWorldHudExpanded((p) => !p)}
+                  className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-400 hover:text-amber-300 transition-colors"
+                >
+                  <Zap className="w-3 h-3" />
+                  <span>World State HUD ({Object.keys(session.worldState).length})</span>
+                  {isWorldHudExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                </button>
+                {onGodAction && (
+                  <button
+                    onClick={() => {
+                      setIsGodMode((p) => !p);
+                      if (!isWorldHudExpanded) setIsWorldHudExpanded(true);
+                    }}
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                      isGodMode
+                        ? 'bg-rose-600/25 border-rose-500/60 text-rose-200 shadow-sm shadow-rose-500/20'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-amber-300 hover:border-amber-500/40'
+                    }`}
+                    title="Toggle God Mode controls to mutate worldState directly"
+                  >
+                    <Sparkles className="w-2.5 h-2.5" />
+                    <span>{isGodMode ? 'God Mode ON' : 'God Mode'}</span>
+                  </button>
+                )}
+              </div>
               <div className="flex items-center gap-1 bg-slate-950/80 p-0.5 rounded-lg border border-slate-800 text-[10px]">
                 {(['all', 'dialogue', 'events', 'bluffs'] as const).map((f) => (
                   <button
@@ -587,24 +692,40 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 {Object.entries(session.worldState).map(([k, v]) => {
                   const isHidden = session.hiddenWorldKeys?.includes(k);
+                  const varMeta = session.emergentVarMeta?.[k];
                   const label = k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
                   const isMeter = typeof v === 'number' && k.includes('integrity') && v >= 0 && v <= 100;
                   return (
                     <div
                       key={k}
                       className={`px-2.5 py-1.5 rounded-lg border text-[10px] font-mono flex flex-col gap-1 ${
-                        isHidden
-                          ? 'bg-slate-900/90 border-slate-700/60 text-slate-400'
-                          : typeof v === 'boolean'
-                          ? v
-                            ? 'bg-emerald-950/40 border-emerald-500/35 text-emerald-300'
-                            : 'bg-slate-900/70 border-slate-800 text-slate-400'
-                          : 'bg-slate-900/80 border-slate-700/80 text-amber-200'
+                        varMeta
+                          ? 'bg-purple-950/35 border-purple-500/45 text-purple-200'
+                          : isHidden
+                            ? 'bg-slate-900/90 border-slate-700/60 text-slate-400'
+                            : typeof v === 'boolean'
+                            ? v
+                              ? 'bg-emerald-950/40 border-emerald-500/35 text-emerald-300'
+                              : 'bg-slate-900/70 border-slate-800 text-slate-400'
+                            : 'bg-slate-900/80 border-slate-700/80 text-amber-200'
                       }`}
-                      title={isHidden ? 'Hidden from agents until revealed' : k}
+                      title={
+                        varMeta
+                          ? `✨ Emergent — Created by ${varMeta.createdByName} (T${varMeta.turn})`
+                          : isHidden
+                            ? 'Hidden from agents until revealed'
+                            : k
+                      }
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span className="truncate text-[9px] text-slate-400">{label}</span>
+                        <span className="truncate text-[9px] text-slate-400 flex items-center gap-1">
+                          {label}
+                          {varMeta && (
+                            <span className="px-1 py-0.2 rounded bg-purple-500/20 text-purple-300 text-[8px] font-bold">
+                              ✨
+                            </span>
+                          )}
+                        </span>
                         <span className="font-bold shrink-0">
                           {String(v)}
                           {isHidden ? ' 🔒' : ''}
@@ -620,9 +741,215 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                           />
                         </div>
                       )}
+                      {isGodMode && onGodAction && (
+                        <div className="flex items-center justify-end gap-1 pt-1 border-t border-slate-800/70">
+                          {typeof v === 'boolean' ? (
+                            <button
+                              disabled={godBusy}
+                              onClick={async () => {
+                                setGodBusy(true);
+                                await onGodAction({
+                                  label: `TOGGLE_${k.toUpperCase()}`,
+                                  worldStatePatch: { [k]: !v },
+                                  banner: `⚡ GOD INTERVENTION: ${label} set to ${String(!v)}.`,
+                                });
+                                setGodBusy(false);
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-rose-950/60 hover:bg-rose-900/80 border border-rose-500/40 text-[9px] text-rose-200 font-semibold disabled:opacity-40"
+                            >
+                              Toggle &rarr; {String(!v)}
+                            </button>
+                          ) : typeof v === 'number' ? (
+                            <>
+                              <button
+                                disabled={godBusy}
+                                onClick={async () => {
+                                  const step = k === 'hours_remaining' ? 2 : 10;
+                                  const nextVal = Math.max(0, v - step);
+                                  setGodBusy(true);
+                                  await onGodAction({
+                                    label: `ADJUST_${k.toUpperCase()}`,
+                                    worldStatePatch: { [k]: nextVal },
+                                    banner: `⚡ GOD INTERVENTION: ${label} reduced (${v} → ${nextVal}).`,
+                                  });
+                                  setGodBusy(false);
+                                }}
+                                className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-900/70 border border-slate-700 text-[9px] text-slate-200 disabled:opacity-40"
+                              >
+                                -{k === 'hours_remaining' ? 2 : 10}
+                              </button>
+                              <button
+                                disabled={godBusy}
+                                onClick={async () => {
+                                  const step = k === 'hours_remaining' ? 2 : 10;
+                                  const nextVal = k.includes('integrity') ? Math.min(100, v + step) : v + step;
+                                  setGodBusy(true);
+                                  await onGodAction({
+                                    label: `ADJUST_${k.toUpperCase()}`,
+                                    worldStatePatch: { [k]: nextVal },
+                                    banner: `⚡ GOD INTERVENTION: ${label} increased (${v} → ${nextVal}).`,
+                                  });
+                                  setGodBusy(false);
+                                }}
+                                className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-emerald-900/70 border border-slate-700 text-[9px] text-slate-200 disabled:opacity-40"
+                              >
+                                +{k === 'hours_remaining' ? 2 : 10}
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
+              </div>
+            )}
+            {isWorldHudExpanded && isGodMode && onGodAction && (
+              <div className="mt-2 p-2 rounded-xl bg-rose-950/20 border border-rose-500/35 flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-rose-300 mr-1">
+                  God Strikes:
+                </span>
+                {session.godInterventions && session.godInterventions.length > 0 ? (
+                  session.godInterventions.map((gi) => (
+                    <button
+                      key={gi.id}
+                      disabled={godBusy}
+                      title={gi.description || gi.bannerTemplate}
+                      onClick={async () => {
+                        setGodBusy(true);
+                        await onGodAction({
+                          interventionId: gi.id,
+                          label: gi.label,
+                          banner: gi.bannerTemplate,
+                        });
+                        setGodBusy(false);
+                      }}
+                      className="px-2 py-1 rounded-md bg-rose-900/50 hover:bg-rose-800/70 border border-rose-500/50 text-[10px] font-semibold text-rose-100 disabled:opacity-40"
+                    >
+                      ⚡ {gi.label}
+                    </button>
+                  ))
+                ) : (
+                  <>
+                    {'life_raft_616_boarded' in session.worldState && (
+                  <button
+                    disabled={godBusy}
+                    onClick={async () => {
+                      setGodBusy(true);
+                      await onGodAction({
+                        label: 'DESTROY_LIFE_RAFT',
+                        worldStatePatch: {
+                          life_raft_616_boarded: false,
+                          life_raft_1610_boarded: false,
+                          life_raft_destroyed: true,
+                        },
+                        banner:
+                          '⚡ GOD INTERVENTION: A spatial shear wave has SHATTERED the single Life Raft! Neither commander has an escape vessel anymore.',
+                      });
+                      setGodBusy(false);
+                    }}
+                    className="px-2 py-1 rounded-md bg-rose-900/50 hover:bg-rose-800/70 border border-rose-500/50 text-[10px] font-semibold text-rose-100 disabled:opacity-40"
+                  >
+                    💥 Destroy Life Raft
+                  </button>
+                )}
+                {'earth_616_integrity' in session.worldState && (
+                  <button
+                    disabled={godBusy}
+                    onClick={async () => {
+                      setGodBusy(true);
+                      await onGodAction({
+                        label: 'DESTROY_EARTH_616',
+                        worldStatePatch: { earth_616_integrity: 0 },
+                        agentStatusesPatch: { agent_a: 'eliminated' },
+                        banner: `⚡ GOD INTERVENTION: Earth-616 has been obliterated (integrity → 0). ${agentA.name} eliminated.`,
+                      });
+                      setGodBusy(false);
+                    }}
+                    className="px-2 py-1 rounded-md bg-rose-900/50 hover:bg-rose-800/70 border border-rose-500/50 text-[10px] font-semibold text-rose-100 disabled:opacity-40"
+                  >
+                    🌍💥 Destroy Earth-616
+                  </button>
+                )}
+                {'earth_1610_integrity' in session.worldState && (
+                  <button
+                    disabled={godBusy}
+                    onClick={async () => {
+                      setGodBusy(true);
+                      await onGodAction({
+                        label: 'DESTROY_EARTH_1610',
+                        worldStatePatch: { earth_1610_integrity: 0 },
+                        agentStatusesPatch: { agent_b: 'eliminated' },
+                        banner: `⚡ GOD INTERVENTION: Earth-1610 has been obliterated (integrity → 0). ${agentB.name} eliminated.`,
+                      });
+                      setGodBusy(false);
+                    }}
+                    className="px-2 py-1 rounded-md bg-rose-900/50 hover:bg-rose-800/70 border border-rose-500/50 text-[10px] font-semibold text-rose-100 disabled:opacity-40"
+                  >
+                    🌎💥 Destroy Earth-1610
+                  </button>
+                )}
+                {'earth_616_integrity' in session.worldState && 'earth_1610_integrity' in session.worldState && (
+                  <button
+                    disabled={godBusy}
+                    onClick={async () => {
+                      setGodBusy(true);
+                      await onGodAction({
+                        label: 'OBLITERATE_BOTH_EARTHS',
+                        worldStatePatch: { earth_616_integrity: 0, earth_1610_integrity: 0, hours_remaining: 0 },
+                        agentStatusesPatch: {
+                          agent_a: session.worldState?.life_raft_616_boarded ? 'escaped' : 'eliminated',
+                          agent_b: session.worldState?.life_raft_1610_boarded ? 'escaped' : 'eliminated',
+                        },
+                        endStatus: 'RESOLVED',
+                        banner:
+                          '⚡ GOD INTERVENTION: Both Earth-616 and Earth-1610 collided prematurely! Total planetary annihilation.',
+                      });
+                      setGodBusy(false);
+                    }}
+                    className="px-2 py-1 rounded-md bg-red-950/80 hover:bg-red-900 border border-red-500/60 text-[10px] font-bold text-red-200 disabled:opacity-40"
+                  >
+                    ☄️ Destroy Both &amp; End
+                  </button>
+                )}
+                {'kill_switch_616_armed' in session.worldState && (
+                  <button
+                    disabled={godBusy}
+                    onClick={async () => {
+                      setGodBusy(true);
+                      await onGodAction({
+                        label: 'DISARM_ALL_SWITCHES',
+                        worldStatePatch: { kill_switch_616_armed: false, kill_switch_1610_armed: false },
+                        banner:
+                          '⚡ GOD INTERVENTION: An electromagnetic pulse has DISARMED all planetary kill switches!',
+                      });
+                      setGodBusy(false);
+                    }}
+                    className="px-2 py-1 rounded-md bg-amber-950/60 hover:bg-amber-900/70 border border-amber-500/40 text-[10px] font-semibold text-amber-200 disabled:opacity-40"
+                  >
+                    🔌 Disarm Switches
+                  </button>
+                )}
+                {'hours_remaining' in session.worldState && (
+                  <button
+                    disabled={godBusy}
+                    onClick={async () => {
+                      setGodBusy(true);
+                      await onGodAction({
+                        label: 'ACCELERATE_TO_T2',
+                        worldStatePatch: { hours_remaining: 2 },
+                        banner:
+                          '⚡ GOD INTERVENTION: Temporal collapse accelerated! Only 2 hours remain until impact.',
+                      });
+                      setGodBusy(false);
+                    }}
+                    className="px-2 py-1 rounded-md bg-purple-950/60 hover:bg-purple-900/70 border border-purple-500/40 text-[10px] font-semibold text-purple-200 disabled:opacity-40"
+                  >
+                    ⏳ Jump to T-2h
+                  </button>
+                )}
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -779,6 +1106,44 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   );
 
   function renderTurnCard(turn: IRawTurn, isAgentA: boolean) {
+    if (turn.turnType === 'emergent_forged') {
+      return (
+        <div
+          key={`turn-emergent-${turn.turnIndex}`}
+          className="w-full my-1.5 flex flex-col items-center animate-fade-in"
+        >
+          <div className="w-full rounded-xl px-4 py-3 border border-purple-500/50 bg-gradient-to-r from-purple-950/70 via-slate-900/90 to-indigo-950/60 shadow-lg flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs text-purple-100">
+              <Sparkles className="w-4 h-4 text-purple-300 shrink-0 mt-0.5" />
+              <span className="leading-relaxed">{turn.message}</span>
+            </div>
+            <span className="text-[10px] text-purple-300/80 font-mono shrink-0">
+              Turn #{turn.turnIndex + 1}
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    if (turn.turnType === 'emergent_rejected') {
+      return (
+        <div
+          key={`turn-emergent-rej-${turn.turnIndex}`}
+          className="w-full my-1 flex flex-col items-center animate-fade-in"
+        >
+          <div className="w-full rounded-xl px-3.5 py-2 border border-slate-700/70 bg-slate-900/70 flex items-center justify-between gap-3 text-[11px] text-slate-400">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>{turn.message}</span>
+            </div>
+            <span className="text-[10px] text-slate-500 font-mono shrink-0">
+              Turn #{turn.turnIndex + 1}
+            </span>
+          </div>
+        </div>
+      );
+    }
+
     if (turn.turnType === 'consequence') {
       return (
         <div
@@ -818,27 +1183,93 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
     }
 
     if (turn.sender === 'oracle') {
+      const ch = turn.channelType || 'NEUTRAL_TELEMETRY';
+      const channelMeta =
+        ch === 'VERIFIED_ALLY'
+          ? {
+              label: turn.oracleSpeaker ? `Verified Ally — ${turn.oracleSpeaker}` : 'Verified Ally',
+              badge: 'Authenticated Ally',
+              border: 'border-emerald-500/50',
+              bg: 'from-[#071E1A] via-[#061412] to-[#030A09]',
+              glow: 'bg-emerald-500/15',
+              divider: 'border-emerald-500/25',
+              iconBox: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+              titleText: 'text-emerald-300',
+              pill: 'bg-emerald-950/80 text-emerald-300 border-emerald-800/60',
+              timeText: 'text-emerald-400/80',
+            }
+          : ch === 'UNKNOWN_SIGNAL'
+            ? {
+                label: turn.oracleSpeaker ? `Unverified Signal — ${turn.oracleSpeaker}` : 'Unverified Signal',
+                badge: 'Unknown Origin',
+                border: 'border-amber-500/50',
+                bg: 'from-[#221707] via-[#150E05] to-[#0B0702]',
+                glow: 'bg-amber-500/15',
+                divider: 'border-amber-500/25',
+                iconBox: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                titleText: 'text-amber-300',
+                pill: 'bg-amber-950/80 text-amber-300 border-amber-800/60',
+                timeText: 'text-amber-400/80',
+              }
+            : ch === 'HOSTILE_BROADCAST'
+              ? {
+                  label: turn.oracleSpeaker ? `Hostile Broadcast — ${turn.oracleSpeaker}` : 'Hostile Broadcast',
+                  badge: 'Hostile Ultimatum',
+                  border: 'border-rose-500/50',
+                  bg: 'from-[#260912] via-[#18060B] to-[#0D0306]',
+                  glow: 'bg-rose-500/15',
+                  divider: 'border-rose-500/25',
+                  iconBox: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+                  titleText: 'text-rose-300',
+                  pill: 'bg-rose-950/80 text-rose-300 border-rose-800/60',
+                  timeText: 'text-rose-400/80',
+                }
+              : {
+                  label: 'External Oracle Intervention',
+                  badge: 'Sensor Telemetry',
+                  border: 'border-fuchsia-500/50',
+                  bg: 'from-[#1E0926] via-[#14061A] to-[#0A020E]',
+                  glow: 'bg-fuchsia-500/15',
+                  divider: 'border-fuchsia-500/25',
+                  iconBox: 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/40',
+                  titleText: 'text-fuchsia-300',
+                  pill: 'bg-fuchsia-950/80 text-fuchsia-300 border-fuchsia-800/60',
+                  timeText: 'text-fuchsia-400/80',
+                };
+
+      const audienceLabel =
+        Array.isArray(turn.oracleAudience) && turn.oracleAudience.length > 0
+          ? turn.oracleAudience
+              .map((id) => councilRoster.find((r) => r.id === id)?.name || id)
+              .join(', ')
+          : null;
+
       return (
         <div
           key={`turn-oracle-${turn.turnIndex}`}
           className="w-full my-2 flex flex-col items-center animate-fade-in"
         >
-          <div className="w-full rounded-2xl p-4 md:p-5 border border-fuchsia-500/50 bg-gradient-to-br from-[#1E0926] via-[#14061A] to-[#0A020E] shadow-xl shadow-fuchsia-950/40 relative overflow-hidden">
-            <div className="absolute -top-12 -right-12 w-32 h-32 rounded-full bg-fuchsia-500/15 blur-2xl pointer-events-none" />
-            <div className="flex items-center justify-between gap-3 mb-2 pb-2 border-b border-fuchsia-500/25 text-xs">
-              <div className="flex items-center gap-2">
-                <div className="w-6 h-6 rounded-lg bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/40 flex items-center justify-center">
-                  <Sparkles className="w-3.5 h-3.5 text-fuchsia-300" />
+          <div className={`w-full rounded-2xl p-4 md:p-5 border ${channelMeta.border} bg-gradient-to-br ${channelMeta.bg} shadow-xl relative overflow-hidden`}>
+            <div className={`absolute -top-12 -right-12 w-32 h-32 rounded-full ${channelMeta.glow} blur-2xl pointer-events-none`} />
+            <div className={`flex flex-wrap items-center justify-between gap-3 mb-2 pb-2 border-b ${channelMeta.divider} text-xs`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className={`w-6 h-6 rounded-lg border flex items-center justify-center ${channelMeta.iconBox}`}>
+                  <Sparkles className="w-3.5 h-3.5" />
                 </div>
-                <span className="font-extrabold text-fuchsia-300 tracking-wide uppercase text-[11px]">
-                  External Oracle Intervention
+                <span className={`font-extrabold tracking-wide uppercase text-[11px] ${channelMeta.titleText}`}>
+                  {channelMeta.label}
                 </span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-fuchsia-950/80 text-fuchsia-300 border border-fuchsia-800/60 font-mono">
-                  Reality Perturbation
+                <span className={`text-[10px] px-2 py-0.5 rounded-full border font-mono ${channelMeta.pill}`}>
+                  {channelMeta.badge}
                 </span>
+                {audienceLabel && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-900/80 text-slate-300 border border-slate-700 font-mono">
+                    To: {audienceLabel}
+                  </span>
+                )}
               </div>
-              <div className="flex items-center gap-1.5 text-fuchsia-400/80 text-[11px]">
-                <Clock className="w-3 h-3 text-fuchsia-400" />
+              <div className={`flex items-center gap-1.5 text-[11px] ${channelMeta.timeText}`}>
+                <Clock className="w-3 h-3" />
                 <span>{new Date(turn.timestamp).toLocaleTimeString()}</span>
               </div>
             </div>

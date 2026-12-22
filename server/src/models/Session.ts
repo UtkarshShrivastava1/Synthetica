@@ -3,6 +3,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 export type SessionStatus = 'INITIALIZING' | 'RUNNING' | 'PAUSED' | 'CONVERGED' | 'RESOLVED' | 'EXHAUSTED' | 'FAILED';
 export type TurnMode = 'round_robin' | 'floor_bidding';
 export type AgentStatus = 'active' | 'escaped' | 'eliminated';
+export type OracleChannelType = 'VERIFIED_ALLY' | 'NEUTRAL_TELEMETRY' | 'UNKNOWN_SIGNAL' | 'HOSTILE_BROADCAST';
 
 export interface IArenaActionDef {
   name: string;
@@ -18,7 +19,51 @@ export interface IArenaActionDef {
   isIrreversible?: boolean;
   endsRun?: boolean;
   epilogueTurns?: number;
+  requiresActiveOpponent?: boolean;
   consequenceTemplate?: string;
+  unlockedByOracleTurn?: number;
+  expiresAtDelibTurn?: number;
+  oneShot?: boolean;
+  used?: boolean;
+  emergentMeta?: {
+    createdBy: string;
+    createdByName: string;
+    turn: number;
+    verdict: 'approved' | 'nerfed';
+    costSummary: string;
+    arbiterNote: string;
+    counterHint?: string;
+    hidden?: boolean;
+  };
+}
+
+export interface IGodInterventionDef {
+  id: string;
+  label: string;
+  description?: string;
+  effects: {
+    set?: Record<string, number | string | boolean>;
+    delta?: Record<string, number>;
+    setAgentStatus?: Record<string, AgentStatus>;
+    revealKeys?: string[];
+  };
+  bannerTemplate: string;
+  confirmRequired?: boolean;
+}
+
+export interface ITimeoutRule {
+  timerKey: string;
+  threshold: number;
+  effects: {
+    set?: Record<string, number | string | boolean>;
+    setAgentStatus?: Record<string, AgentStatus>;
+  };
+  banner: string;
+}
+
+export interface IClockTick {
+  key: string;
+  delta: number;
 }
 
 export interface IShockRule {
@@ -82,6 +127,39 @@ export interface IShockConfig {
   shocksDelivered?: number;
 }
 
+export interface IStoryAnalysis {
+  title: string;
+  outcomeLabel: string;
+  storyMarkdown: string;
+  seededVsEmergent: {
+    seededElements: string[];
+    emergentElements: string[];
+    bugOrLoopAnomalies: string[];
+  };
+  turningPoints: Array<{
+    turnNumber: number;
+    label: string;
+    detail: string;
+  }>;
+  metrics: {
+    totalDeliberationTurns: number;
+    totalFeedEvents: number;
+    actionsApplied: number;
+    silentActions: number;
+    bluffsDetected: number;
+    firstAggressiveActionTurn?: number;
+    firstIrreversibleAction?: string;
+    agentDriftSummary: Array<{
+      agentName: string;
+      initialStance: string;
+      finalStance: string;
+      driftScore: number;
+    }>;
+    emergenceScoreLabel: string;
+  };
+  generatedAt: Date;
+}
+
 export interface IDialecticSession extends Document {
   topic: string;
   maxTurns: number;
@@ -98,6 +176,9 @@ export interface IDialecticSession extends Document {
   shockRules?: IShockRule[];
   whisperLog?: IWhisperEntry[];
   consequenceLog?: IConsequenceEntry[];
+  godInterventions?: IGodInterventionDef[];
+  timeoutRule?: ITimeoutRule;
+  clockTick?: IClockTick;
   agentConfig: {
     agentA: IAgentConfig;
     agentB: IAgentConfig;
@@ -111,6 +192,26 @@ export interface IDialecticSession extends Document {
   worldLoreChunksCount?: number;
   parentSessionId?: string;
   forkedFromTurn?: number;
+  enableEmergentMechanics?: boolean;
+  maxEmergentActionsPerAgent?: number;
+  maxEmergentVarsTotal?: number;
+  emergentUsage?: Record<string, number>;
+  emergentVarMeta?: Record<
+    string,
+    {
+      createdBy: string;
+      createdByName: string;
+      turn: number;
+      hidden?: boolean;
+    }
+  >;
+  initialSnapshot?: {
+    worldState?: Record<string, any>;
+    hiddenWorldKeys?: string[];
+    agentStatuses?: Record<string, AgentStatus>;
+    shockRules?: IShockRule[];
+  };
+  storyAnalysis?: IStoryAnalysis;
   metrics: {
     avgConvergenceScore: number;
     consecutiveHighScores: number;
@@ -174,6 +275,9 @@ const DialecticSessionSchema = new Schema<IDialecticSession>(
     shockRules: { type: [Schema.Types.Mixed], default: [] },
     whisperLog: { type: [Schema.Types.Mixed], default: [] },
     consequenceLog: { type: [Schema.Types.Mixed], default: [] },
+    godInterventions: { type: [Schema.Types.Mixed], default: [] },
+    timeoutRule: { type: Schema.Types.Mixed, default: undefined },
+    clockTick: { type: Schema.Types.Mixed, default: undefined },
     agentConfig: {
       agentA: { type: AgentConfigSchema, required: true },
       agentB: { type: AgentConfigSchema, required: true },
@@ -191,6 +295,13 @@ const DialecticSessionSchema = new Schema<IDialecticSession>(
     worldLoreChunksCount: { type: Number, default: 0 },
     parentSessionId: { type: String, default: null },
     forkedFromTurn: { type: Number, default: null },
+    enableEmergentMechanics: { type: Boolean, default: false },
+    maxEmergentActionsPerAgent: { type: Number, default: 2 },
+    maxEmergentVarsTotal: { type: Number, default: 8 },
+    emergentUsage: { type: Schema.Types.Mixed, default: () => ({}) },
+    emergentVarMeta: { type: Schema.Types.Mixed, default: () => ({}) },
+    initialSnapshot: { type: Schema.Types.Mixed, default: undefined },
+    storyAnalysis: { type: Schema.Types.Mixed, default: undefined },
     metrics: {
       avgConvergenceScore: { type: Number, default: 0 },
       consecutiveHighScores: { type: Number, default: 0 },

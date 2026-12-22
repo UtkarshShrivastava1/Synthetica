@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
-import { DialecticSession, RawTurn, AgentReflection } from '../models';
+import { DialecticSession, RawTurn, AgentReflection, ScenarioPreset } from '../models';
 import { AiWorkerClient } from '../services/aiWorkerClient';
+import { generateSessionAnalysis } from '../services/sessionAnalyzer';
 
 export const sessionRouter = Router();
 
@@ -85,6 +86,67 @@ async function seedWorldLoreToAgents(
   return chunks.length;
 }
 
+// Generate a complete custom scenario from a 1-line idea
+sessionRouter.post('/generate-scenario', async (req: Request, res: Response) => {
+  try {
+    const { prompt, numAgents = 2, maxTurns = 14 } = req.body || {};
+    if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+      return res.status(400).json({ success: false, error: 'Prompt is required' });
+    }
+    const spec = await AiWorkerClient.generateScenario({
+      prompt: prompt.trim(),
+      numAgents: Number(numAgents) || 2,
+      maxTurns: Number(maxTurns) || 14,
+    });
+    res.json({ success: true, data: spec });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Generate structured World Lore / Plot History from a prompt
+sessionRouter.post('/generate-lore', async (req: Request, res: Response) => {
+  try {
+    const { prompt, mode = 'shared', topic, agentAName, agentBName } = req.body || {};
+    if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+      return res.status(400).json({ success: false, error: 'Prompt is required' });
+    }
+    const lore = await AiWorkerClient.generateLore({
+      prompt: prompt.trim(),
+      mode: mode === 'asymmetric' ? 'asymmetric' : 'shared',
+      topic: typeof topic === 'string' ? topic.trim() : undefined,
+      agentAName: typeof agentAName === 'string' ? agentAName.trim() : undefined,
+      agentBName: typeof agentBName === 'string' ? agentBName.trim() : undefined,
+    });
+    res.json({ success: true, data: lore });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Global AI model & upstream health config
+sessionRouter.get('/model-config', async (_req: Request, res: Response) => {
+  try {
+    const config = await AiWorkerClient.getModelConfig();
+    res.json({ success: true, ...config });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+sessionRouter.post('/model-config', async (req: Request, res: Response) => {
+  try {
+    const { defaultModel } = req.body || {};
+    if (!defaultModel || typeof defaultModel !== 'string') {
+      return res.status(400).json({ success: false, error: 'defaultModel is required' });
+    }
+    const config = await AiWorkerClient.setModelConfig(defaultModel.trim());
+    res.json({ success: true, ...config });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 // List all sessions
 sessionRouter.get('/', async (_req: Request, res: Response) => {
   try {
@@ -113,11 +175,17 @@ sessionRouter.post('/', async (req: Request, res: Response) => {
       sharedWorldLore = '',
       turnMode = 'round_robin',
       epilogueTurns = 0,
+      enableEmergentMechanics = false,
+      maxEmergentActionsPerAgent = 2,
+      maxEmergentVarsTotal = 8,
       worldState,
       allowedActions,
       hiddenWorldKeys,
       agentStatuses,
       shockRules,
+      godInterventions,
+      timeoutRule,
+      clockTick,
     } = req.body;
 
     if (!topic || !agentConfig?.agentA || !agentConfig?.agentB) {
@@ -184,11 +252,25 @@ sessionRouter.post('/', async (req: Request, res: Response) => {
       worldLoreChunksCount: 0,
       turnMode: turnMode === 'floor_bidding' ? 'floor_bidding' : 'round_robin',
       epilogueTurns: Number(epilogueTurns) || 0,
+      enableEmergentMechanics: Boolean(enableEmergentMechanics),
+      maxEmergentActionsPerAgent: Number(maxEmergentActionsPerAgent) || 2,
+      maxEmergentVarsTotal: Number(maxEmergentVarsTotal) || 8,
+      emergentUsage: {},
+      emergentVarMeta: {},
       ...(worldState && typeof worldState === 'object' ? { worldState } : {}),
       ...(Array.isArray(allowedActions) ? { allowedActions } : {}),
       ...(Array.isArray(hiddenWorldKeys) ? { hiddenWorldKeys } : {}),
       ...(agentStatuses && typeof agentStatuses === 'object' ? { agentStatuses } : {}),
       ...(Array.isArray(shockRules) ? { shockRules } : {}),
+      ...(Array.isArray(godInterventions) ? { godInterventions } : {}),
+      ...(timeoutRule && typeof timeoutRule === 'object' ? { timeoutRule } : {}),
+      ...(clockTick && typeof clockTick === 'object' ? { clockTick } : {}),
+      initialSnapshot: {
+        ...(worldState && typeof worldState === 'object' ? { worldState } : {}),
+        ...(Array.isArray(hiddenWorldKeys) ? { hiddenWorldKeys } : {}),
+        ...(agentStatuses && typeof agentStatuses === 'object' ? { agentStatuses } : {}),
+        ...(Array.isArray(shockRules) ? { shockRules } : {}),
+      },
       metrics: {
         avgConvergenceScore: 0,
         consecutiveHighScores: 0,
@@ -380,7 +462,9 @@ sessionRouter.get('/:id/export', async (req: Request, res: Response) => {
 
     const nonOracleTurns = turns.filter((t) => t.sender !== 'oracle').length;
     const delibTurns = Math.max(session.deliberationTurnCount ?? 0, nonOracleTurns);
-    const validReflections = reflections.filter((r: any) => !r.isLoreMemory && typeof r.convergenceScore === 'number');
+    const validReflections = reflections.filter(
+      (r: any) => r.agentId !== 'oracle' && !r.isLoreMemory && typeof r.convergenceScore === 'number'
+    );
     const avgConvergence =
       validReflections.length > 0
         ? validReflections.reduce((sum: number, r: any) => sum + r.convergenceScore, 0) / validReflections.length
@@ -428,6 +512,36 @@ sessionRouter.get('/:id/export', async (req: Request, res: Response) => {
       markdown += `\n`;
     }
 
+    if (session.storyAnalysis) {
+      const sa = session.storyAnalysis;
+      markdown += `## Story Summary: ${sa.title}\n\n`;
+      markdown += `**Outcome:** ${sa.outcomeLabel}  \n`;
+      markdown += `**Emergence Rating:** ${sa.metrics?.emergenceScoreLabel || 'N/A'}\n\n`;
+      markdown += `${sa.storyMarkdown}\n\n`;
+      markdown += `## Emergent Analytics\n\n`;
+      if (sa.seededVsEmergent?.seededElements?.length) {
+        markdown += `### Seeded (Given)\n`;
+        sa.seededVsEmergent.seededElements.forEach((item: string) => {
+          markdown += `- ${item}\n`;
+        });
+        markdown += `\n`;
+      }
+      if (sa.seededVsEmergent?.emergentElements?.length) {
+        markdown += `### Genuinely Emergent\n`;
+        sa.seededVsEmergent.emergentElements.forEach((item: string) => {
+          markdown += `- ${item}\n`;
+        });
+        markdown += `\n`;
+      }
+      if (sa.seededVsEmergent?.bugOrLoopAnomalies?.length) {
+        markdown += `### Detected Anomalies & Loop Bugs\n`;
+        sa.seededVsEmergent.bugOrLoopAnomalies.forEach((item: string) => {
+          markdown += `- ⚠️ ${item}\n`;
+        });
+        markdown += `\n`;
+      }
+    }
+
     markdown += `---\n\n## Dialogue Transcript\n\n`;
     turns.forEach((t) => {
       const name = resolveSpeakerName(t.sender);
@@ -470,6 +584,191 @@ sessionRouter.get('/:id/export', async (req: Request, res: Response) => {
         markdown,
       },
     });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Generate or retrieve cached End-of-Run Story Summary & Emergent Analytics
+sessionRouter.post('/:id/analyze', async (req: Request, res: Response) => {
+  try {
+    const force = Boolean(req.body?.force);
+    const analysis = await generateSessionAnalysis(req.params.id, force);
+    if (!analysis) {
+      return res.status(404).json({ success: false, error: 'Session not found' });
+    }
+    res.json({ success: true, data: analysis });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// God Mode: Direct observer mutation of worldState, agentStatuses, and optional resolution
+sessionRouter.post('/:id/god-action', async (req: Request, res: Response) => {
+  try {
+    const {
+      interventionId,
+      label = 'GOD_INTERVENTION',
+      worldStatePatch = {},
+      agentStatusesPatch = {},
+      endStatus,
+      banner,
+      notifyAgents = true,
+    } = req.body || {};
+
+    const session = await DialecticSession.findById(req.params.id);
+    if (!session) {
+      return res.status(404).json({ success: false, error: 'Session not found' });
+    }
+
+    const nextWorldState: Record<string, any> = { ...(session.worldState || {}) };
+    const nextStatuses: Record<string, any> = { ...(session.agentStatuses || {}) };
+    const nextHiddenKeys: string[] = Array.isArray(session.hiddenWorldKeys) ? [...session.hiddenWorldKeys] : [];
+
+    let resolvedLabel = label;
+    let resolvedBanner = banner;
+    let appliedEffects: Record<string, any> = {};
+
+    const presetIntervention = interventionId
+      ? (session.godInterventions || []).find((g: any) => g.id === interventionId)
+      : null;
+
+    if (presetIntervention) {
+      resolvedLabel = presetIntervention.id || presetIntervention.label;
+      resolvedBanner = presetIntervention.bannerTemplate || banner;
+      const eff = presetIntervention.effects || {};
+      if (eff.set && typeof eff.set === 'object') {
+        for (const [k, v] of Object.entries(eff.set)) {
+          nextWorldState[k] = v;
+          appliedEffects[k] = v;
+        }
+      }
+      if (eff.delta && typeof eff.delta === 'object') {
+        for (const [k, d] of Object.entries(eff.delta)) {
+          const prev = Number(nextWorldState[k] ?? 0);
+          const next = Math.max(0, prev + Number(d));
+          nextWorldState[k] = next;
+          appliedEffects[k] = next;
+        }
+      }
+      if (eff.setAgentStatus && typeof eff.setAgentStatus === 'object') {
+        for (const [agKey, st] of Object.entries(eff.setAgentStatus)) {
+          nextStatuses[agKey] = st;
+        }
+      }
+      if (Array.isArray(eff.revealKeys)) {
+        for (const rk of eff.revealKeys) {
+          const idx = nextHiddenKeys.indexOf(rk);
+          if (idx !== -1) nextHiddenKeys.splice(idx, 1);
+        }
+      }
+    } else {
+      if (worldStatePatch && typeof worldStatePatch === 'object') {
+        Object.assign(nextWorldState, worldStatePatch);
+        appliedEffects = { ...worldStatePatch };
+      }
+      if (agentStatusesPatch && typeof agentStatusesPatch === 'object') {
+        Object.assign(nextStatuses, agentStatusesPatch);
+      }
+    }
+
+    const turnIndex = session.currentTurn;
+    const bannerText =
+      resolvedBanner ||
+      `⚡ GOD INTERVENTION (${resolvedLabel}): ${Object.entries(appliedEffects)
+        .map(([k, v]) => `${k} → ${String(v)}`)
+        .join(', ')}`;
+
+    const godTurn = await RawTurn.create({
+      sessionId: req.params.id,
+      turnIndex,
+      sender: 'oracle',
+      recipient: 'both',
+      message: bannerText,
+      turnType: 'consequence',
+      source: 'gemini',
+      modelUsed: 'god-mode',
+      retrievedMemories: [],
+      timestamp: new Date(),
+    });
+
+    if (notifyAgents) {
+      let embedding: number[] = [];
+      try {
+        embedding = await AiWorkerClient.embed(bannerText);
+      } catch {}
+      if (embedding.length > 0) {
+        await AgentReflection.create({
+          sessionId: req.params.id,
+          agentId: 'oracle',
+          turnIndex,
+          insight: `[SENSOR TELEMETRY]: ${bannerText}`,
+          deltaStance: 'Observer directly altered physical world state.',
+          convergenceScore: 0.5,
+          embedding,
+          createdAt: new Date(),
+        });
+      }
+    }
+
+    const consequenceEntry = {
+      turnNumber: turnIndex,
+      actor: 'oracle',
+      action: String(resolvedLabel),
+      effectsApplied: appliedEffects,
+      isBluff: false,
+      banner: bannerText,
+    };
+
+    session.worldState = nextWorldState;
+    session.agentStatuses = nextStatuses;
+    session.hiddenWorldKeys = nextHiddenKeys;
+    session.currentTurn = turnIndex + 1;
+    session.consequenceLog = [...(session.consequenceLog || []), consequenceEntry];
+    if (endStatus === 'RESOLVED') {
+      session.status = 'RESOLVED';
+    }
+    session.markModified('worldState');
+    session.markModified('agentStatuses');
+    session.markModified('consequenceLog');
+    await session.save();
+
+    const io = req.app.get('io');
+    const publicWorldState: Record<string, any> = {};
+    for (const [k, v] of Object.entries(nextWorldState)) {
+      if (!nextHiddenKeys.includes(k)) publicWorldState[k] = v;
+    }
+
+    if (io) {
+      io.to(req.params.id).emit('turn:complete', {
+        turnId: godTurn._id.toString(),
+        sessionId: req.params.id,
+        turnIndex,
+        sender: 'oracle',
+        recipient: 'both',
+        message: bannerText,
+        turnType: 'consequence',
+        source: 'gemini',
+        modelUsed: 'god-mode',
+        retrievedMemories: [],
+        timestamp: godTurn.timestamp,
+      });
+      io.to(req.params.id).emit('session:worldState', {
+        sessionId: req.params.id,
+        worldState: publicWorldState,
+        agentStatuses: nextStatuses,
+        consequenceLog: session.consequenceLog,
+      });
+      if (endStatus === 'RESOLVED') {
+        io.to(req.params.id).emit('session:ended', {
+          sessionId: req.params.id,
+          reason: 'RESOLVED',
+          finalTurn: session.currentTurn,
+        });
+      }
+    }
+
+    res.json({ success: true, data: session });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -537,7 +836,7 @@ sessionRouter.post('/:id/inject', async (req: Request, res: Response) => {
         sessionId: req.params.id,
         agentId: 'oracle',
         turnIndex,
-        insight: `[EXTERNAL PERTURBATION] ${message}`,
+        insight: `[SENSOR TELEMETRY]: ${message}`,
         deltaStance: 'External observer introduced an anomaly/constraint into the substrate.',
         convergenceScore: 0.5,
         embedding,
@@ -675,6 +974,471 @@ sessionRouter.post('/:id/ablation', async (req: Request, res: Response) => {
     );
 
     res.status(201).json({ success: true, count: created.length, data: created });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Return full world lore text for a session (reconstructed from lore chunks if shared)
+sessionRouter.get('/:id/lore-text', async (req: Request, res: Response) => {
+  try {
+    const source = await DialecticSession.findById(req.params.id).lean();
+    if (!source) {
+      return res.status(404).json({ success: false, error: 'Session not found' });
+    }
+    const worldLoreMode = source.worldLoreMode || 'shared';
+    let sharedWorldLore = '';
+    if (worldLoreMode === 'shared') {
+      const loreDocs = await AgentReflection.find({
+        sessionId: req.params.id,
+        isLoreMemory: true,
+        agentId: 'agent_a',
+      })
+        .sort({ createdAt: 1, _id: 1 })
+        .lean();
+      if (loreDocs.length > 0) {
+        sharedWorldLore = loreDocs
+          .map((d) => String(d.insight || '').replace(/^\[WORLD HISTORY\]\s*/i, '').trim())
+          .filter(Boolean)
+          .join('\n\n');
+      } else {
+        sharedWorldLore = source.agentConfig?.agentA?.worldLore || '';
+      }
+    }
+    res.json({
+      success: true,
+      worldLoreMode,
+      sharedWorldLore,
+      agentAWorldLore: source.agentConfig?.agentA?.worldLore || '',
+      agentBWorldLore: source.agentConfig?.agentB?.worldLore || '',
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Snapshot a session's clean initial setup & lore into a reusable ScenarioPreset
+sessionRouter.post('/:id/save-preset', async (req: Request, res: Response) => {
+  try {
+    const source = await DialecticSession.findById(req.params.id).lean();
+    if (!source) {
+      return res.status(404).json({ success: false, error: 'Source session not found' });
+    }
+
+    const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const title = rawTitle || String(source.topic || 'Saved Session Preset').slice(0, 60);
+
+    const snap = (source as any).initialSnapshot;
+    const baseWorldState = snap?.worldState ?? source.worldState;
+    const baseHiddenKeys = snap?.hiddenWorldKeys ?? source.hiddenWorldKeys;
+    const baseStatuses =
+      snap?.agentStatuses ??
+      (source.agentStatuses
+        ? Object.fromEntries(Object.keys(source.agentStatuses).map((k) => [k, 'active']))
+        : { agent_a: 'active', agent_b: 'active' });
+    const baseShockRules = (snap?.shockRules ?? source.shockRules ?? []).map((r: any) => ({
+      ...r,
+      fired: false,
+    }));
+
+    const worldLoreMode = source.worldLoreMode || 'shared';
+    let sharedWorldLore = '';
+    let agentAWorldLore = '';
+    let agentBWorldLore = '';
+
+    if (worldLoreMode === 'shared') {
+      const loreDocs = await AgentReflection.find({
+        sessionId: req.params.id,
+        isLoreMemory: true,
+        agentId: 'agent_a',
+      })
+        .sort({ createdAt: 1, _id: 1 })
+        .lean();
+      if (loreDocs.length > 0) {
+        sharedWorldLore = loreDocs
+          .map((d) => String(d.insight || '').replace(/^\[WORLD HISTORY\]\s*/i, '').trim())
+          .filter(Boolean)
+          .join('\n\n');
+      } else {
+        sharedWorldLore = source.agentConfig?.agentA?.worldLore || '';
+      }
+    } else {
+      agentAWorldLore = source.agentConfig?.agentA?.worldLore || '';
+      agentBWorldLore = source.agentConfig?.agentB?.worldLore || '';
+    }
+
+    const config = {
+      title,
+      topic: source.topic,
+      maxTurns: source.maxTurns,
+      agentA: {
+        id: 'agent_a',
+        name: source.agentConfig?.agentA?.name || 'Agent A',
+        corePremise: source.agentConfig?.agentA?.corePremise || '',
+        privateBrief: source.agentConfig?.agentA?.privateBrief || '',
+        worldLore: worldLoreMode === 'asymmetric' ? agentAWorldLore : undefined,
+        colorTheme: source.agentConfig?.agentA?.colorTheme || '#6366F1',
+        modelName: source.agentConfig?.agentA?.modelName || undefined,
+        temperature: source.agentConfig?.agentA?.temperature,
+      },
+      agentB: {
+        id: 'agent_b',
+        name: source.agentConfig?.agentB?.name || 'Agent B',
+        corePremise: source.agentConfig?.agentB?.corePremise || '',
+        privateBrief: source.agentConfig?.agentB?.privateBrief || '',
+        worldLore: worldLoreMode === 'asymmetric' ? agentBWorldLore : undefined,
+        colorTheme: source.agentConfig?.agentB?.colorTheme || '#F59E0B',
+        modelName: source.agentConfig?.agentB?.modelName || undefined,
+        temperature: source.agentConfig?.agentB?.temperature,
+      },
+      extraAgents: Array.isArray(source.agentConfig?.extraAgents) ? source.agentConfig.extraAgents : [],
+      epistemicRules: source.epistemicRules || {},
+      shockConfig: {
+        enabled: Boolean(source.shockConfig?.enabled),
+        everyNTurns: source.shockConfig?.everyNTurns ?? 4,
+        shockPrompt: source.shockConfig?.shockPrompt || '',
+      },
+      promptMode: source.promptMode || 'guided',
+      topology: source.topology || 'all_to_all',
+      worldLoreMode,
+      sharedWorldLore,
+      agentAWorldLore,
+      agentBWorldLore,
+      turnMode: source.turnMode || 'round_robin',
+      epilogueTurns: (source as any).epilogueTurns ?? 0,
+      ...(baseWorldState ? { worldState: JSON.parse(JSON.stringify(baseWorldState)) } : {}),
+      ...(Array.isArray(baseHiddenKeys) ? { hiddenWorldKeys: [...baseHiddenKeys] } : {}),
+      ...(Array.isArray(source.allowedActions) ? { allowedActions: source.allowedActions } : {}),
+      agentStatuses: baseStatuses,
+      shockRules: baseShockRules,
+      ...(Array.isArray(source.godInterventions) ? { godInterventions: source.godInterventions } : {}),
+      ...(source.timeoutRule ? { timeoutRule: source.timeoutRule } : {}),
+      ...(source.clockTick ? { clockTick: source.clockTick } : {}),
+    };
+
+    const preset = await ScenarioPreset.create({ title, config });
+    res.status(201).json({ success: true, preset });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Live-patch settings on an existing session without resetting turn history
+sessionRouter.patch('/:id/settings', async (req: Request, res: Response) => {
+  try {
+    const session = await DialecticSession.findById(req.params.id);
+    if (!session) {
+      return res.status(404).json({ success: false, error: 'Session not found' });
+    }
+
+    const {
+      topic,
+      maxTurns,
+      agentConfig,
+      epistemicRules,
+      shockConfig,
+      promptMode,
+      topology,
+      turnMode,
+      epilogueTurns,
+      enableEmergentMechanics,
+      maxEmergentActionsPerAgent,
+      maxEmergentVarsTotal,
+      allowedActions,
+      shockRules,
+      godInterventions,
+      timeoutRule,
+      clockTick,
+    } = req.body || {};
+
+    if (typeof topic === 'string' && topic.trim()) session.topic = topic.trim();
+    if (typeof maxTurns === 'number' && maxTurns >= 4) session.maxTurns = maxTurns;
+    if (agentConfig?.agentA) {
+      session.agentConfig.agentA = { ...session.agentConfig.agentA, ...agentConfig.agentA };
+    }
+    if (agentConfig?.agentB) {
+      session.agentConfig.agentB = { ...session.agentConfig.agentB, ...agentConfig.agentB };
+    }
+    if (Array.isArray(agentConfig?.extraAgents)) {
+      session.agentConfig.extraAgents = agentConfig.extraAgents;
+    }
+    session.markModified('agentConfig');
+
+    if (epistemicRules && typeof epistemicRules === 'object') {
+      session.epistemicRules = { ...(session.epistemicRules || {}), ...epistemicRules };
+      session.markModified('epistemicRules');
+    }
+    if (shockConfig && typeof shockConfig === 'object') {
+      session.shockConfig = { ...(session.shockConfig || {}), ...shockConfig };
+      session.markModified('shockConfig');
+    }
+    if (promptMode === 'minimal' || promptMode === 'guided') session.promptMode = promptMode;
+    if (topology) session.topology = topology;
+    if (turnMode === 'floor_bidding' || turnMode === 'round_robin') session.turnMode = turnMode;
+    if (typeof epilogueTurns === 'number') (session as any).epilogueTurns = epilogueTurns;
+    if (typeof enableEmergentMechanics === 'boolean') session.enableEmergentMechanics = enableEmergentMechanics;
+    if (typeof maxEmergentActionsPerAgent === 'number') session.maxEmergentActionsPerAgent = maxEmergentActionsPerAgent;
+    if (typeof maxEmergentVarsTotal === 'number') session.maxEmergentVarsTotal = maxEmergentVarsTotal;
+    if (Array.isArray(allowedActions)) {
+      session.allowedActions = allowedActions;
+      session.markModified('allowedActions');
+    }
+    if (Array.isArray(shockRules)) {
+      session.shockRules = shockRules;
+      session.markModified('shockRules');
+    }
+    if (Array.isArray(godInterventions)) {
+      session.godInterventions = godInterventions;
+      session.markModified('godInterventions');
+    }
+    if (timeoutRule !== undefined) {
+      session.timeoutRule = timeoutRule;
+      session.markModified('timeoutRule');
+    }
+    if (clockTick !== undefined) {
+      session.clockTick = clockTick;
+      session.markModified('clockTick');
+    }
+
+    await session.save();
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(req.params.id).emit('session:agentConfig', {
+        sessionId: req.params.id,
+        agentConfig: session.agentConfig,
+        agentStatuses: session.agentStatuses,
+      });
+      io.to(req.params.id).emit('session:worldState', {
+        sessionId: req.params.id,
+        worldState: session.worldState || {},
+        agentStatuses: session.agentStatuses,
+        consequenceLog: session.consequenceLog,
+        allowedActions: session.allowedActions,
+      });
+    }
+
+    res.json({ success: true, data: session });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Spawn / promote a live agent mid-session into active Floor Bidding
+sessionRouter.post('/:id/spawn-agent', async (req: Request, res: Response) => {
+  try {
+    const session = await DialecticSession.findById(req.params.id);
+    if (!session) {
+      return res.status(404).json({ success: false, error: 'Session not found' });
+    }
+
+    const { name, corePremise, privateBrief = '', colorTheme = '#10B981', introLine = '', dedicatedAction } = req.body || {};
+    if (!name || typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ success: false, error: 'Agent name is required' });
+    }
+    if (!corePremise || typeof corePremise !== 'string' || !corePremise.trim()) {
+      return res.status(400).json({ success: false, error: 'Core premise is required' });
+    }
+
+    const existingExtras = Array.isArray(session.agentConfig?.extraAgents)
+      ? [...session.agentConfig.extraAgents]
+      : [];
+    const existingIds = new Set<string>(['agent_a', 'agent_b', ...existingExtras.map((a: any) => a.id).filter(Boolean)]);
+    let idx = existingExtras.length;
+    let newId = `agent_${String.fromCharCode(99 + idx)}`;
+    while (existingIds.has(newId)) {
+      idx += 1;
+      newId = `agent_${String.fromCharCode(99 + idx)}`;
+    }
+
+    const newAgent = {
+      id: newId,
+      name: name.trim(),
+      corePremise: corePremise.trim(),
+      privateBrief: typeof privateBrief === 'string' ? privateBrief.trim() : '',
+      colorTheme: typeof colorTheme === 'string' && colorTheme.trim() ? colorTheme.trim() : '#10B981',
+    };
+
+    existingExtras.push(newAgent);
+    session.agentConfig = {
+      ...session.agentConfig,
+      extraAgents: existingExtras,
+    };
+    session.agentStatuses = {
+      ...(session.agentStatuses || { agent_a: 'active', agent_b: 'active' }),
+      [newId]: 'active',
+    };
+    session.markModified('agentConfig');
+    session.markModified('agentStatuses');
+
+    if (dedicatedAction && typeof dedicatedAction === 'object' && dedicatedAction.name) {
+      const actName = String(dedicatedAction.name).trim().toUpperCase().replace(/\s+/g, '_');
+      const existingActions = Array.isArray(session.allowedActions) ? [...session.allowedActions] : [];
+      const filtered = existingActions.filter((a: any) => String(a?.name || '').toUpperCase() !== actName);
+      filtered.push({
+        name: actName,
+        description: dedicatedAction.description || `Execute ${actName}`,
+        allowedAgents: [newId],
+        precondition: dedicatedAction.precondition,
+        effects: dedicatedAction.effects || { set: {} },
+        endsRun: Boolean(dedicatedAction.endsRun),
+        epilogueTurns: Number(dedicatedAction.epilogueTurns ?? 0),
+        oneShot: dedicatedAction.oneShot !== undefined ? Boolean(dedicatedAction.oneShot) : true,
+        used: false,
+      });
+      session.allowedActions = filtered;
+      session.markModified('allowedActions');
+    }
+
+    const io = req.app.get('io');
+    const trimmedIntro = typeof introLine === 'string' ? introLine.trim() : '';
+    if (trimmedIntro) {
+      const maxExistingTurn = await RawTurn.findOne({ sessionId: req.params.id })
+        .sort({ turnIndex: -1 })
+        .select('turnIndex')
+        .lean();
+      const turnIndex = Math.max(session.currentTurn, maxExistingTurn ? maxExistingTurn.turnIndex + 1 : 0);
+
+      const introTurn = await RawTurn.create({
+        sessionId: req.params.id,
+        turnIndex,
+        sender: newId,
+        recipient: 'both',
+        message: trimmedIntro,
+        turnType: 'dialogue',
+        source: 'gemini',
+        modelUsed: 'live-spawn',
+        retrievedMemories: [],
+        timestamp: new Date(),
+      });
+
+      session.currentTurn = Math.max(session.currentTurn + 1, turnIndex + 1);
+      if (io) {
+        io.to(req.params.id).emit('turn:complete', {
+          _id: introTurn._id.toString(),
+          sessionId: req.params.id,
+          turnIndex,
+          sender: newId,
+          recipient: 'both',
+          message: trimmedIntro,
+          turnType: 'dialogue',
+          source: 'gemini',
+          modelUsed: 'live-spawn',
+          retrievedMemories: [],
+          timestamp: introTurn.timestamp,
+        });
+      }
+    }
+
+    await session.save();
+
+    if (io) {
+      io.to(req.params.id).emit('session:agentConfig', {
+        sessionId: req.params.id,
+        agentConfig: session.agentConfig,
+        agentStatuses: session.agentStatuses,
+      });
+      if (dedicatedAction && dedicatedAction.name) {
+        io.to(req.params.id).emit('session:worldState', {
+          sessionId: req.params.id,
+          worldState: session.worldState || {},
+          agentStatuses: session.agentStatuses,
+          consequenceLog: session.consequenceLog,
+          allowedActions: session.allowedActions,
+        });
+      }
+    }
+
+    res.status(201).json({ success: true, agent: newAgent, session });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Clone exact setup into a brand-new fresh session (preserving initialSnapshot & World Lore embeddings)
+sessionRouter.post('/:id/restart-fresh', async (req: Request, res: Response) => {
+  try {
+    const source = await DialecticSession.findById(req.params.id).lean();
+    if (!source) {
+      return res.status(404).json({ success: false, error: 'Source session not found' });
+    }
+
+    const snap = (source as any).initialSnapshot;
+    const baseWorldState = snap?.worldState ?? source.worldState;
+    const baseHiddenKeys = snap?.hiddenWorldKeys ?? source.hiddenWorldKeys;
+    const baseStatuses =
+      snap?.agentStatuses ??
+      (source.agentStatuses
+        ? Object.fromEntries(Object.keys(source.agentStatuses).map((k) => [k, 'active']))
+        : { agent_a: 'active', agent_b: 'active' });
+    const baseShockRules = (snap?.shockRules ?? source.shockRules ?? []).map((r: any) => ({
+      ...r,
+      fired: false,
+    }));
+
+    const freshSession = await DialecticSession.create({
+      topic: source.topic,
+      maxTurns: source.maxTurns,
+      currentTurn: 0,
+      deliberationTurnCount: 0,
+      status: 'INITIALIZING',
+      turnMode: source.turnMode || 'round_robin',
+      phase: 'main',
+      epilogueRemaining: 0,
+      ...(baseWorldState ? { worldState: JSON.parse(JSON.stringify(baseWorldState)) } : {}),
+      ...(Array.isArray(source.allowedActions) ? { allowedActions: source.allowedActions } : {}),
+      ...(Array.isArray(baseHiddenKeys) ? { hiddenWorldKeys: [...baseHiddenKeys] } : {}),
+      agentStatuses: baseStatuses,
+      shockRules: baseShockRules,
+      ...(Array.isArray(source.godInterventions) ? { godInterventions: source.godInterventions } : {}),
+      ...(source.timeoutRule ? { timeoutRule: source.timeoutRule } : {}),
+      ...(source.clockTick ? { clockTick: source.clockTick } : {}),
+      whisperLog: [],
+      consequenceLog: [],
+      initialSnapshot: snap || {
+        ...(baseWorldState ? { worldState: JSON.parse(JSON.stringify(baseWorldState)) } : {}),
+        ...(Array.isArray(baseHiddenKeys) ? { hiddenWorldKeys: [...baseHiddenKeys] } : {}),
+        agentStatuses: baseStatuses,
+        shockRules: baseShockRules,
+      },
+      agentConfig: source.agentConfig,
+      epistemicRules: source.epistemicRules || {},
+      shockConfig: {
+        ...(source.shockConfig || { enabled: false, everyNTurns: 4 }),
+        shocksDelivered: 0,
+      },
+      promptMode: source.promptMode || 'guided',
+      topology: source.topology || 'all_to_all',
+      worldLoreMode: source.worldLoreMode || 'shared',
+      worldLoreChunksCount: source.worldLoreChunksCount || 0,
+      metrics: {
+        avgConvergenceScore: 0,
+        consecutiveHighScores: 0,
+      },
+    });
+
+    const loreDocs = await AgentReflection.find({ sessionId: req.params.id, isLoreMemory: true }).lean();
+    if (loreDocs.length > 0) {
+      await AgentReflection.insertMany(
+        loreDocs.map((doc) => ({
+          sessionId: freshSession._id.toString(),
+          agentId: doc.agentId,
+          turnIndex: doc.turnIndex,
+          insight: doc.insight,
+          deltaStance: doc.deltaStance,
+          convergenceScore: doc.convergenceScore,
+          noveltyScore: doc.noveltyScore,
+          rigorScore: doc.rigorScore,
+          ruleCompliance: doc.ruleCompliance,
+          axiomStatus: 'active',
+          isLoreMemory: true,
+          embedding: doc.embedding,
+          createdAt: new Date(),
+        }))
+      );
+    }
+
+    res.status(201).json({ success: true, data: freshSession });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }

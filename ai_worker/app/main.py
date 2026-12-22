@@ -8,7 +8,16 @@ load_dotenv(override=True)
 
 from .config import GEMINI_API_KEY, DELIBERATION_MODEL, REFLECTION_MODEL, EMBEDDING_MODEL
 from .schemas.embedding import EmbedRequest, EmbedResponse
-from .schemas.deliberation import DeliberateRequest, DeliberateResponse, ArenaBidRequest, ArenaBidResponse
+from .schemas.deliberation import (
+    DeliberateRequest,
+    DeliberateResponse,
+    ArenaBidRequest,
+    ArenaBidResponse,
+    SessionAnalysisRequest,
+    GenerateScenarioRequest,
+    GenerateLoreRequest,
+    ValidateMechanicRequest,
+)
 from .schemas.reflection import ReflectRequest, ReflectResponse
 from .schemas.spatial import (
     SpatialReflectRequest,
@@ -37,6 +46,12 @@ from .services.gemini_service import (
     spatial_interact,
     spatial_utter,
     spatial_respond,
+    analyze_session_story,
+    generate_scenario_spec,
+    generate_world_lore,
+    validate_emergent_mechanic,
+    get_model_health_status,
+    set_runtime_default_model,
 )
 from .services.cognition_service import (
     cognition_reflect,
@@ -83,6 +98,17 @@ async def health_check():
     }
 
 
+@app.get("/api/cognition/model-config")
+async def api_get_model_config():
+    return get_model_health_status()
+
+
+@app.post("/api/cognition/model-config")
+async def api_set_model_config(payload: dict):
+    default_model = str(payload.get("defaultModel", "")).strip()
+    return set_runtime_default_model(default_model)
+
+
 @app.post("/api/embed", response_model=EmbedResponse)
 async def api_embed(request: EmbedRequest):
     try:
@@ -104,6 +130,7 @@ async def api_arena_bid(request: ArenaBidRequest):
             recent_turns=recent_turns_dict,
             whispers=request.whispers,
             allowed_actions=request.allowed_actions,
+            emergent_enabled=request.emergent_enabled,
         )
         return ArenaBidResponse(**data)
     except Exception as e:
@@ -132,6 +159,8 @@ async def api_deliberate(request: DeliberateRequest):
             allowed_actions=request.allowed_actions,
             whispers=request.whispers,
             has_actions=request.has_actions,
+            emergent_enabled=request.emergent_enabled,
+            emergent_remaining=request.emergent_remaining,
         )
         return DeliberateResponse(
             response=result["response"],
@@ -139,11 +168,80 @@ async def api_deliberate(request: DeliberateRequest):
             action=result.get("action", "SPEAK"),
             target=result.get("target"),
             whisper=result.get("whisper"),
+            action_proposal=result.get("action_proposal"),
             source=result["source"],
             modelUsed=result["model_used"],
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Deliberation synthesis failed: {str(e)}")
+
+
+@app.post("/api/cognition/generate-scenario")
+async def api_cognition_generate_scenario(request: GenerateScenarioRequest):
+    try:
+        return await generate_scenario_spec(
+            user_prompt=request.prompt,
+            num_agents=request.numAgents,
+            max_turns=request.maxTurns,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Scenario generation failed: {str(e)}")
+
+
+@app.post("/api/cognition/generate-lore")
+async def api_cognition_generate_lore(request: GenerateLoreRequest):
+    try:
+        return await generate_world_lore(
+            user_prompt=request.prompt,
+            mode=request.mode,
+            topic=request.topic,
+            agent_a_name=request.agentAName,
+            agent_b_name=request.agentBName,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Lore generation failed: {str(e)}")
+
+
+@app.post("/api/cognition/validate-mechanic")
+async def api_cognition_validate_mechanic(request: ValidateMechanicRequest):
+    try:
+        return await validate_emergent_mechanic(
+            scenario_title=request.scenarioTitle,
+            scenario_premise=request.scenarioPremise,
+            proposing_agent=request.proposingAgent,
+            current_world_state=request.currentWorldState,
+            existing_action_ids=request.existingActionIds,
+            hidden_world_keys=request.hiddenWorldKeys,
+            proposal=request.proposal,
+            recent_transcript=request.recentTranscript,
+        )
+    except Exception as e:
+        return {
+            "verdict": "rejected",
+            "arbiterNote": f"Physics Arbiter unavailable: {str(e)}",
+            "costSummary": "Arbiter fallback",
+            "patchedNewVars": {},
+            "patchedActions": [],
+            "hidden": False,
+        }
+
+
+@app.post("/api/cognition/session-analysis")
+async def api_cognition_session_analysis(request: SessionAnalysisRequest):
+    try:
+        result = await analyze_session_story(
+            topic=request.topic,
+            status=request.status,
+            agent_config=request.agentConfig,
+            world_state=request.worldState,
+            consequence_log=request.consequenceLog,
+            turns=request.turns,
+            reflections=request.reflections,
+            deterministic_anomalies=request.deterministicAnomalies,
+        )
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Session analysis failed: {str(e)}")
 
 
 @app.post("/api/reflect", response_model=ReflectResponse)

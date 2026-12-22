@@ -1,4 +1,5 @@
-import { Cpu, PlusCircle, History, Activity, Sparkles, CheckCircle2, Download, FastForward, Brain, MessageSquare, Compass } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Cpu, PlusCircle, History, Activity, Sparkles, CheckCircle2, Download, FastForward, Brain, MessageSquare, Compass, RotateCcw, BookmarkPlus, Settings } from 'lucide-react';
 import { ISession } from '../types';
 
 interface HeaderProps {
@@ -11,6 +12,10 @@ interface HeaderProps {
   onOpenExportModal: () => void;
   onOpenInterventionModal: () => void;
   onExtendSession?: () => void;
+  onFreshRestart?: () => void;
+  onOpenSavePresetModal?: () => void;
+  onOpenSettingsModal?: () => void;
+  onOpenStoryModal?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -23,7 +28,56 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenExportModal,
   onOpenInterventionModal,
   onExtendSession,
+  onFreshRestart,
+  onOpenSavePresetModal,
+  onOpenSettingsModal,
+  onOpenStoryModal,
 }) => {
+  const [modelConfig, setModelConfig] = useState<{
+    defaultModel: string;
+    availableModels: string[];
+    cooldownSeconds: Record<string, number>;
+    deadModels: string[];
+  } | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    const fetchConfig = async () => {
+      try {
+        const res = await fetch('/api/sessions/model-config');
+        if (res.ok) {
+          const data = await res.json();
+          if (mounted && data.success) setModelConfig(data);
+        }
+      } catch {
+        // Ignore transient offline error
+      }
+    };
+    fetchConfig();
+    const timer = setInterval(fetchConfig, 20000);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const handleModelSwitch = async (nextModel: string) => {
+    try {
+      const res = await fetch('/api/sessions/model-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ defaultModel: nextModel }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success) setModelConfig(data);
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
+  const cooldownCount = modelConfig ? Object.keys(modelConfig.cooldownSeconds || {}).length : 0;
   const delibCount = session?.deliberationTurnCount ?? session?.currentTurn ?? 0;
   const isEnded =
     session &&
@@ -177,6 +231,35 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Actions & Connection state */}
       <div className="flex items-center gap-2.5">
+        {/* Global Model Switcher & Upstream Health */}
+        {modelConfig && (
+          <div
+            className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800 text-[11px]"
+            title={
+              cooldownCount > 0
+                ? `Upstream fallback active: ${Object.keys(modelConfig.cooldownSeconds).join(', ')} in cooldown`
+                : 'All upstream Gemini models healthy'
+            }
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                cooldownCount > 0 ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'
+              }`}
+            />
+            <select
+              value={modelConfig.defaultModel}
+              onChange={(e) => handleModelSwitch(e.target.value)}
+              className="bg-transparent text-slate-300 font-mono text-[11px] focus:outline-none cursor-pointer"
+            >
+              {modelConfig.availableModels.map((m) => (
+                <option key={m} value={m} className="bg-slate-900 text-slate-200">
+                  {m.replace('gemini-', '').replace('-preview', '')}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {/* Gateway Connection Indicator */}
         <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900/60 border border-slate-800 text-[11px]">
           <span
@@ -211,6 +294,18 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         )}
 
+        {/* Story Summary & Emergent Analytics */}
+        {session && (isEnded || delibCount >= 3 || session.currentTurn >= 3) && onOpenStoryModal && (
+          <button
+            onClick={onOpenStoryModal}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600/25 to-fuchsia-600/25 hover:from-indigo-600/40 hover:to-fuchsia-600/40 text-fuchsia-200 border border-fuchsia-500/40 text-xs font-semibold transition-all"
+            title="View End-of-Run Story Summary & Emergent Analytics"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-fuchsia-300" />
+            <span className="hidden md:inline">Story &amp; Analytics</span>
+          </button>
+        )}
+
         {/* Export Report & Dataset Button */}
         <button
           onClick={onOpenExportModal}
@@ -230,6 +325,42 @@ export const Header: React.FC<HeaderProps> = ({
           <History className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Sessions</span>
         </button>
+
+        {/* Launch Fresh Clone of Current Setup */}
+        {session && onFreshRestart && (
+          <button
+            onClick={onFreshRestart}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/60 hover:bg-indigo-600/25 text-slate-300 hover:text-indigo-200 border border-slate-700/50 hover:border-indigo-500/40 text-xs font-medium transition-all"
+            title="Start a brand-new session with this exact setup (resets turns, worldState, and memories)"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-indigo-400" />
+            <span className="hidden lg:inline">Fresh Restart</span>
+          </button>
+        )}
+
+        {/* Snapshot Session as Preset */}
+        {session && onOpenSavePresetModal && (
+          <button
+            onClick={onOpenSavePresetModal}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/35 text-xs font-medium transition-all"
+            title="Snapshot this session and save as a reusable Preset"
+          >
+            <BookmarkPlus className="w-3.5 h-3.5 text-amber-400" />
+            <span className="hidden lg:inline">Save Preset</span>
+          </button>
+        )}
+
+        {/* Tweak Current Session Settings */}
+        {session && onOpenSettingsModal && (
+          <button
+            onClick={onOpenSettingsModal}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/60 hover:bg-slate-700/60 text-slate-300 hover:text-white border border-slate-700/50 text-xs font-medium transition-all"
+            title="Open current session setup to tweak premises, rules, lore, or World Engine"
+          >
+            <Settings className="w-3.5 h-3.5 text-sky-400" />
+            <span className="hidden lg:inline">Settings</span>
+          </button>
+        )}
 
         {/* Launch New Session */}
         <button
