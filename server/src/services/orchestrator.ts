@@ -24,7 +24,7 @@ export function formatOracleChannelPrefix(
       return `[HOSTILE BROADCAST${cleanSpeaker ? ` — ${cleanSpeaker}` : ''}]: `;
     case 'NEUTRAL_TELEMETRY':
     default:
-      return `[SENSOR TELEMETRY]: `;
+      return `[SENSOR TELEMETRY${cleanSpeaker ? ` — ${cleanSpeaker}` : ''}]: `;
   }
 }
 
@@ -651,80 +651,83 @@ export class DialecticOrchestrator {
         // Fairness guard: if an agent spoke 2+ times in a row and someone else wants to speak/act, skip the 2-in-a-row speaker
         const nonSilentBids = bids.filter((b) => b.bid.intent !== 'STAY_SILENT');
         if (nonSilentBids.length === 0) {
-          // All agents chose STAY_SILENT -> emit silence tick
+          // All agents chose STAY_SILENT -> escalate pressure on 2nd silence, force action/dialogue on 3rd
           const silentCount = (this.consecutiveSilentTicks.get(sessionId) || 0) + 1;
           this.consecutiveSilentTicks.set(sessionId, silentCount);
 
-          let silenceMsg = '⏳ SILENCE: Neither agent took the floor. Time advances.';
-          if (typeof worldState.hours_remaining === 'number') {
-            worldState.hours_remaining = Math.max(0, worldState.hours_remaining - 1);
-            silenceMsg = `⏳ SILENCE: Neither agent took the floor. (hours_remaining → ${worldState.hours_remaining})`;
-          }
-
-          const silenceTurn = await RawTurn.create({
-            sessionId,
-            turnIndex,
-            sender: 'oracle',
-            recipient: 'both',
-            message: silenceMsg,
-            turnType: 'silence',
-            source: 'gemini',
-            modelUsed: 'arbiter-silence',
-            retrievedMemories: [],
-            timestamp: new Date(),
-          });
-
-          io.to(sessionId).emit('turn:complete', {
-            turnId: silenceTurn._id.toString(),
-            sessionId,
-            turnIndex,
-            sender: 'oracle',
-            recipient: 'both',
-            message: silenceMsg,
-            turnType: 'silence',
-            source: 'gemini',
-            modelUsed: 'arbiter-silence',
-            retrievedMemories: [],
-            timestamp: silenceTurn.timestamp,
-          });
-          io.to(sessionId).emit('session:worldState', {
-            sessionId,
-            worldState: buildPublicWorldState(),
-            agentStatuses,
-          });
-
-          const nextTurnIndex = turnIndex + 1;
           if (silentCount >= 3) {
+            // 3rd consecutive silent turn: break deadlock by forcing the highest-urgency (or round-robin) agent to speak/act
             this.consecutiveSilentTicks.set(sessionId, 0);
-            await DialecticSession.findByIdAndUpdate(sessionId, {
-              $set: { currentTurn: nextTurnIndex, worldState, status: 'PAUSED' },
-            });
-            io.to(sessionId).emit('session:status', {
+            const sortedByUrgency = [...bids].sort((a, b) => b.bid.urgency - a.bid.urgency);
+            const forced = sortedByUrgency[0] || { agent: aliveRoster[turnIndex % aliveRoster.length], bid: { urgency: 6 } };
+            activeSpeaker = forced.agent;
+            chosenIntent = 'SPEAK';
+            chosenUrgency = Math.max(6, forced.bid.urgency || 6);
+          } else {
+            let silenceMsg =
+              silentCount === 2
+                ? '⏳ [STALEMATE PRESSURE] Silence deepens—the environment continues to destabilize.'
+                : '⏳ SILENCE: Neither agent took the floor. Time advances.';
+            const timerDrop = silentCount === 2 ? 2 : 1;
+            if (typeof worldState.hours_remaining === 'number') {
+              worldState.hours_remaining = Math.max(0, worldState.hours_remaining - timerDrop);
+              silenceMsg =
+                silentCount === 2
+                  ? `⏳ [STALEMATE PRESSURE] Silence deepens—the environment continues to destabilize. (hours_remaining → ${worldState.hours_remaining})`
+                  : `⏳ SILENCE: Neither agent took the floor. (hours_remaining → ${worldState.hours_remaining})`;
+            }
+
+            const silenceTurn = await RawTurn.create({
               sessionId,
-              status: 'PAUSED',
-              reason: 'SILENT_DEADLOCK',
-              currentTurn: nextTurnIndex,
+              turnIndex,
+              sender: 'oracle',
+              recipient: 'both',
+              message: silenceMsg,
+              turnType: 'silence',
+              source: 'gemini',
+              modelUsed: 'arbiter-silence',
+              retrievedMemories: [],
+              timestamp: new Date(),
             });
+
+            io.to(sessionId).emit('turn:complete', {
+              turnId: silenceTurn._id.toString(),
+              sessionId,
+              turnIndex,
+              sender: 'oracle',
+              recipient: 'both',
+              message: silenceMsg,
+              turnType: 'silence',
+              source: 'gemini',
+              modelUsed: 'arbiter-silence',
+              retrievedMemories: [],
+              timestamp: silenceTurn.timestamp,
+            });
+            io.to(sessionId).emit('session:worldState', {
+              sessionId,
+              worldState: buildPublicWorldState(),
+              agentStatuses,
+            });
+
+            const nextTurnIndex = turnIndex + 1;
+            await DialecticSession.findByIdAndUpdate(sessionId, {
+              $set: { currentTurn: nextTurnIndex, worldState },
+            });
+            if (!isStepMode) {
+              this.scheduleNextTurn(sessionId, io, TURN_DELAY_MS);
+            }
             return;
           }
-
-          await DialecticSession.findByIdAndUpdate(sessionId, {
-            $set: { currentTurn: nextTurnIndex, worldState },
-          });
-          if (!isStepMode) {
-            this.scheduleNextTurn(sessionId, io, TURN_DELAY_MS);
-          }
-          return;
+        } else {
+          this.consecutiveSilentTicks.set(sessionId, 0);
+          const eligibleBids = nonSilentBids.filter((b) => b.consec < 1);
+          const pool = eligibleBids.length > 0 ? eligibleBids : nonSilentBids;
+          pool.sort((a, b) => b.bid.urgency - a.bid.urgency);
+          const winner = pool[0];
+          activeSpeaker = winner.agent;
+          chosenIntent = winner.bid.intent;
+          chosenUrgency = winner.bid.urgency;
         }
-
-        this.consecutiveSilentTicks.set(sessionId, 0);
-        const eligibleBids = nonSilentBids.filter((b) => b.consec < 1);
-        const pool = eligibleBids.length > 0 ? eligibleBids : nonSilentBids;
-        pool.sort((a, b) => b.bid.urgency - a.bid.urgency);
-        const winner = pool[0];
-        activeSpeaker = winner.agent;
-        chosenIntent = winner.bid.intent;
-        chosenUrgency = winner.bid.urgency;
       } else if (roster.length > 2 && lastTurn && lastTurn.sender !== 'oracle') {
         const msgLower = lastTurn.message.toLowerCase();
         const addressed = aliveRoster.find(
@@ -1513,8 +1516,13 @@ export class DialecticOrchestrator {
         return st !== 'eliminated' && st !== 'escaped';
       }).length;
 
-      // Composite convergence check: skipped when <= 1 active agent remains or during epilogue
-      const canCheckConvergence = !inEpilogue && !actionEndsRun && remainingActiveCount >= 2;
+      // Composite convergence check: skipped for physical action/emergent sandboxes, <= 1 active agent, or epilogue
+      const canCheckConvergence =
+        !inEpilogue &&
+        !actionEndsRun &&
+        !hasActions &&
+        !emergentEnabled &&
+        remainingActiveCount >= 2;
       const isHighScore =
         canCheckConvergence &&
         reflectionData.convergenceScore >= CONVERGENCE_THRESHOLD &&

@@ -175,7 +175,8 @@ def _build_experiment_directives(
     if private_brief and private_brief.strip():
         sections.append(
             "CONFIDENTIAL PRIVATE BRIEF (HIDDEN FROM OTHER AGENTS — SECRECY RULE: Do NOT mention or reveal any asset, contingency, or secret marked confidential unless it has already been exposed in worldState/events or you explicitly choose REVEAL_SECRET):\n"
-            f"{private_brief.strip()}"
+            f"{private_brief.strip()}\n"
+            "GROUNDING: Ground your factual knowledge strictly in your seeded setting, lore, and events observed in this run. Treat unseeded concepts or outside claims mentioned by others as unfamiliar until verified."
         )
 
     if epistemic_rules:
@@ -312,11 +313,14 @@ async def deliberate(
             last_oracle_speaker = str(t.get('oracleSpeaker') or '').strip()
             break
 
+    _oracle_tag_re = re.compile(r"\[(?:AUTO-SHOCK|EXTERNAL PERTURBATION)\]\s*", re.IGNORECASE)
     if recent_turns:
-        turns_str = "\n".join([
-            f"{t.get('sender', 'unknown')}: {re.sub(r'\\[(?:AUTO-SHOCK|EXTERNAL PERTURBATION)\\]\\s*', '', t.get('message', ''), flags=re.IGNORECASE)}"
-            for t in recent_turns
-        ])
+        turn_lines = []
+        for t in recent_turns:
+            sender = t.get("sender", "unknown")
+            msg = _oracle_tag_re.sub("", t.get("message", ""))
+            turn_lines.append(f"{sender}: {msg}")
+        turns_str = "\n".join(turn_lines)
     else:
         turns_str = "(First awakening / opening of dialogue.)"
 
@@ -332,7 +336,7 @@ async def deliberate(
             header = "UNVERIFIED SIGNAL:"
             directive = "Directive: Weigh whether this unverified signal is genuine, a trap, or an anomaly, and react accordingly."
         else:
-            header = "SENSOR TELEMETRY / WORLD EVENT:"
+            header = f"SENSOR TELEMETRY / WORLD EVENT{f' ({last_oracle_speaker})' if last_oracle_speaker else ''}:"
             directive = "Directive: React to this immediate event from within your worldview and reconcile it with your ongoing exchange."
         oracle_section = f"""
 {header}
@@ -1525,7 +1529,7 @@ Number of primary agents: {num_agents} (always provide agentA and agentB; if num
 Target maxTurns: {max_turns}.
 
 STRICT SCHEMA & DESIGN RULES:
-1. Give each agent a sharp, conflicting `corePremise` AND a confidential `privateBrief` with asymmetric secrets/vulnerabilities.
+1. Give each agent a sharp, conflicting `corePremise` AND a confidential `privateBrief` with asymmetric secrets/vulnerabilities. When writing epistemic boundaries for Private Briefs, use positive framing only: state the character's exact era/setting and declare that their factual memory is limited strictly to their seeded World Lore and observations within this run. NEVER list specific forbidden nouns, future technologies, spoilers, or unseeded canon items they 'do not know' (no 'don't think of a pink elephant' exclusions).
 2. Design `worldState` with a countdown/scarcity timer key (e.g. `minutes_left`, `oxygen_pct`, or `hours_remaining`), 2–4 tension metrics, and 1–2 boolean secrets listed in `hiddenWorldKeys`.
 3. Design 3–4 `allowedActions` using UPPERCASE `name` keys:
    - Include at least 1 exclusive scarcity action or irreversible stealth action.
@@ -1628,6 +1632,7 @@ Requirements:
 - Produce TWO distinct Markdown documents: one for Agent A (`agentAWorldLore`) and one for Agent B (`agentBWorldLore`).
 - Each document will be chunked and embedded into that agent's private vector memory as their real lived history and universe understanding.
 - Include conflicting perspectives, asymmetric facts, faction loyalties, key past events/dates, strategic stakes, and hidden truths that only that side knows.
+- Use positive framing only for each side's knowledge boundary: state their exact era/setting and ground their memory in what they experienced, never listing forbidden spoiler nouns from the other side's universe.
 - Structure each document cleanly with Markdown `##` headings (e.g., `## Universe & Era`, `## Timeline of Key Events`, `## Strategic Situation & Stakes`, `## Faction Doctrine & Secrets`) so vector chunking retrieves crisp, self-contained paragraphs.
 - Keep each document dense, vivid, and around 350–550 words.
 

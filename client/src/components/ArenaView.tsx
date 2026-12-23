@@ -1225,7 +1225,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                   timeText: 'text-rose-400/80',
                 }
               : {
-                  label: 'External Oracle Intervention',
+                  label: turn.oracleSpeaker ? `External Oracle — ${turn.oracleSpeaker}` : 'External Oracle Intervention',
                   badge: 'Sensor Telemetry',
                   border: 'border-fuchsia-500/50',
                   bg: 'from-[#1E0926] via-[#14061A] to-[#0A020E]',

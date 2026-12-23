@@ -166,7 +166,7 @@ export const InterventionModal: React.FC<InterventionModalProps> = ({
     if (template === 'portal') {
       setActionName('ENTER_PORTAL');
       setActionDesc('Enter Doctor Strange’s emergency Sling Ring portal to escape the collapsing breach.');
-      setActionAgents('agent_a');
+      setActionAgents('all');
       setActionExpiresIn('2');
       setActionEndsRun(true);
       setActionOneShot(true);
